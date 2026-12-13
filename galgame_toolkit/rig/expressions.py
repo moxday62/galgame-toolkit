@@ -15,21 +15,23 @@ from typing import Any
 from .state import RigRuntimeState
 
 # 参考 ``sp`` 弹簧段：segment -> (stiffness, damping, 位移缩放)。
-# 位移缩放对应参考弹簧段乘到世界偏移上的系数（像素/归一化段值）。
+# ``scale`` 是乘到画布宽/高上的 UV 归一化系数（对齐参考查看器 *0.08 水平、
+# *0.10 垂直），不是像素系数；水平段走 scale_x，垂直段（段名以 ``_y`` 结尾）
+# 走 scale_y。
 SPRING_PRESETS: dict[str, dict[str, float]] = {
-    "bangs_x": {"stiffness": 120.0, "damping": 12.0, "scale": 6.0},
-    "bangs_y": {"stiffness": 95.0, "damping": 10.0, "scale": 5.0},
-    "side_hair_left": {"stiffness": 110.0, "damping": 11.0, "scale": 7.0},
-    "side_hair_right": {"stiffness": 110.0, "damping": 11.0, "scale": 7.0},
-    "back_hair": {"stiffness": 70.0, "damping": 8.0, "scale": 8.0},
-    "back_hair_tip": {"stiffness": 85.0, "damping": 9.0, "scale": 10.0},
-    "ahoge": {"stiffness": 150.0, "damping": 13.0, "scale": 5.0},
-    "ear_left": {"stiffness": 100.0, "damping": 10.0, "scale": 5.0},
-    "ear_right": {"stiffness": 100.0, "damping": 10.0, "scale": 5.0},
-    "tail_base": {"stiffness": 90.0, "damping": 10.0, "scale": 8.0},
-    "tail_tip": {"stiffness": 110.0, "damping": 11.0, "scale": 12.0},
-    "chest_y": {"stiffness": 80.0, "damping": 9.0, "scale": 4.0},
-    "hop_y": {"stiffness": 60.0, "damping": 7.0, "scale": 4.0},
+    "bangs_x": {"stiffness": 120.0, "damping": 12.0, "scale": 0.06},
+    "bangs_y": {"stiffness": 95.0, "damping": 10.0, "scale": 0.09},
+    "side_hair_left": {"stiffness": 110.0, "damping": 11.0, "scale": 0.08},
+    "side_hair_right": {"stiffness": 110.0, "damping": 11.0, "scale": 0.08},
+    "back_hair": {"stiffness": 70.0, "damping": 8.0, "scale": 0.09},
+    "back_hair_tip": {"stiffness": 85.0, "damping": 9.0, "scale": 0.10},
+    "ahoge": {"stiffness": 150.0, "damping": 13.0, "scale": 0.07},
+    "ear_left": {"stiffness": 100.0, "damping": 10.0, "scale": 0.06},
+    "ear_right": {"stiffness": 100.0, "damping": 10.0, "scale": 0.06},
+    "tail_base": {"stiffness": 90.0, "damping": 10.0, "scale": 0.09},
+    "tail_tip": {"stiffness": 110.0, "damping": 11.0, "scale": 0.11},
+    "chest_y": {"stiffness": 80.0, "damping": 9.0, "scale": 0.08},
+    "hop_y": {"stiffness": 60.0, "damping": 7.0, "scale": 0.10},
 }
 
 

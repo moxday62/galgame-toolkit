@@ -11,7 +11,7 @@ from abc import ABC, abstractmethod
 from typing import Any
 
 from ..rig import CharacterRig, MotionPlayer, PartPose
-from ..rig.expressions import expression_to_state
+from ..rig.expressions import SPRING_PRESETS, expression_to_state
 from ..rig.face import FaceMotionState
 from ..rig.life_motion import idle_drift, spring_impulses, spring_targets, thinking_drift
 from ..rig.motion_presets import LOOP_MOTIONS, MOTION_DURATION, motion_targets
@@ -183,6 +183,8 @@ class Rig2DBackend(CharacterBackend):
         target.mouth = max(base.mouth, targets.get("mouth", 0.0))
         target.wind = base.wind + targets.get("wind", 0.0)
         target.tail_boost = targets.get("tail_boost", 0.0)
+        target.hop_y = targets.get("hop_y", 0.0)
+        target.chest_y = targets.get("chest_y", 0.0)
         target.breath = idle["breath"]
         target.mouth_shape = targets.get("mouth_shape", base.mouth_shape)
         target.meta = {**base.meta, "think_ahoge": think["ahoge"]}
@@ -255,6 +257,8 @@ class Rig2DBackend(CharacterBackend):
             "head_y": runtime.head_y,
             "head_z": runtime.head_z,
             "body_x": runtime.body_x,
+            "hop_y": runtime.hop_y,
+            "chest_y": runtime.chest_y,
         }
 
     def render(self, target: Any) -> None:
@@ -313,6 +317,23 @@ class Rig2DBackend(CharacterBackend):
     def player(self, character_id: str) -> MotionPlayer | None:
         return self._players.get(character_id)
 
+    def play_motion(self, character_id: str, motion_id: str) -> bool:
+        """对外动作入口：让指定角色播放内置参数曲线动作或工程动作。
+
+        内置动作（nod/tilt/talk/breeze/bounce/tailwag）无需工程预置 MotionClip；
+        动作不存在时返回 False，不抛异常打断编排。
+        """
+
+        player = self._players.get(character_id)
+        if player is None:
+            return False
+        try:
+            player.play(motion_id)
+        except KeyError:
+            return False
+        self._states.setdefault(character_id, RenderCharacter(character_id=character_id))
+        return True
+
     def runtime(self, character_id: str) -> RigRuntimeState | None:
         """读取某角色当前运行时状态（只读观察用）。"""
         return self._runtime.get(character_id)
@@ -352,7 +373,12 @@ class Rig2DBackend(CharacterBackend):
         part: Any,
         position: tuple[float, float],
     ) -> tuple[float, float]:
-        """按部件 meta 中的弹簧配置叠加滞后位移（占位物理）。"""
+        """按部件弹簧配置叠加滞后位移。
+
+        弹簧段值为无量纲量，``scale_x/scale_y`` 是乘到画布宽/高上的 UV 系数
+        （对齐参考查看器 ``*0.08`` 水平、``*0.10`` 垂直）；垂直段（段名以 ``_y``
+        结尾）走 y 轴，屏幕坐标 y 向下，上抬取负。
+        """
 
         springs = self._springs.get(character_id)
         if springs is None or part is None:
@@ -361,8 +387,18 @@ class Rig2DBackend(CharacterBackend):
         if spring is None:
             return position
         config = self._spring_config(part) or {}
-        drift = spring.x * float(config.get("scale", 6.0))
-        return (position[0] + drift, position[1])
+        segment = str(config.get("segment", part.part_id))
+        rig = self._players.get(character_id)
+        canvas = rig.rig.canvas_size if rig is not None else None
+        cw, ch = (float(canvas[0]), float(canvas[1])) if canvas else (512.0, 768.0)
+        scale_x = float(config.get("scale_x", config.get("scale", 0.08)))
+        scale_y = float(config.get("scale_y", config.get("scale", 0.10)))
+
+        if segment.endswith("_y"):
+            dx, dy = 0.0, -spring.y * scale_y * ch
+        else:
+            dx, dy = spring.x * scale_x * cw, 0.0
+        return (position[0] + dx, position[1] + dy)
 
     @staticmethod
     def _gaze_offset(
@@ -388,16 +424,21 @@ class Rig2DBackend(CharacterBackend):
         return (part.meta or {}).get("spring") if part else None
 
     def _ensure_spring(self, springs: RigSpringSet, part: Any) -> Any:
-        """按部件弹簧配置注册（或取回）对应弹簧段。"""
+        """按部件弹簧配置注册（或取回）对应弹簧段。
+
+        部件 meta 未显式给刚度/阻尼/缩放时，回退到 ``SPRING_PRESETS`` 里该段的
+        标定值；段名在标定表中缺失才用默认弹簧参数。
+        """
 
         config = self._spring_config(part)
         if not config:
             return None
         segment = config.get("segment", part.part_id)
+        preset = SPRING_PRESETS.get(segment, {})
         return springs.ensure(
             segment,
-            stiffness=float(config.get("stiffness", 120.0)),
-            damping=float(config.get("damping", 12.0)),
+            stiffness=float(config.get("stiffness", preset.get("stiffness", 120.0))),
+            damping=float(config.get("damping", preset.get("damping", 12.0))),
         )
 
     def _apply_linked_visibility(
@@ -441,8 +482,19 @@ class Rig2DBackend(CharacterBackend):
                 eye = self._eye_value(part, runtime)
                 close = self._close_strength(eye)
                 for lid in part.linked_ids:
-                    weights[lid] = close if "closed" in lid else (1.0 - close)
+                    lid_low = lid.lower()
+                    if "closed" in lid_low:
+                        # 闭眼弧线/闭合线：随闭眼强度显隐。
+                        weights[lid] = close
+                    elif "lid" in lid_low:
+                        # 上眼睑皮肤基底：始终保留，不随半闭整体变淡；
+                        # 下落覆盖由 _apply_lid_drop 按闭眼强度处理。
+                        weights[lid] = 1.0
+                    else:
+                        # 眼白 / 虹膜 / 睫毛：被眼皮遮住的部分随闭眼减少。
+                        weights[lid] = 1.0 - close
                 self._apply_weights(by_id, part.part_id, 1.0 - close, weights)
+                self._apply_lid_drop(by_id, part.linked_ids, close)
 
     @staticmethod
     def _apply_weights(
@@ -462,6 +514,26 @@ class Rig2DBackend(CharacterBackend):
             target.opacity = max(0, min(100, round(100 * weight)))
             target.visible = target.opacity > 0
 
+    def _apply_lid_drop(
+        self,
+        by_id: dict[str, PartPose],
+        linked_ids: list[str],
+        close: float,
+    ) -> None:
+        """上眼睑皮肤层按闭眼强度向下覆盖，模拟眼皮下落而非整眼淡出。"""
+
+        if close <= 0.0:
+            return
+        drop = close * 0.06 * 768.0
+        for lid in linked_ids:
+            if "lid" not in lid.lower():
+                continue
+            pose = by_id.get(lid)
+            if pose is None:
+                continue
+            x, y = pose.position
+            pose.position = (x, y + drop)
+
     @staticmethod
     def _eye_value(part: Any, runtime: RigRuntimeState) -> float:
         """按部件 id 取对应单眼睁度；无法区分左右时退回双眼联动。"""
@@ -475,9 +547,13 @@ class Rig2DBackend(CharacterBackend):
 
     @staticmethod
     def _close_strength(eye: float) -> float:
-        """单眼睁度映射到闭眼强度 0~1；睁度 > 0.35 不闭，<=0 全闭。"""
+        """单眼睁度映射到闭眼强度 0~1。
 
-        return max(0.0, min(1.0, (0.35 - eye) / 0.35))
+        对齐参考查看器 ``eyeClosed = 1 - eye/0.75``：睁度 ≥0.75 不闭，
+        睁度 0 全闭；0.35 的半闭态给出约 0.53 的闭眼强度，而非直接记 0。
+        """
+
+        return max(0.0, min(1.0, 1.0 - eye / 0.75))
 
     def _warn_mouth_fallback(self, part: Any, runtime: RigRuntimeState) -> None:
         """嘴型缺少对应差分层时记一次告警，避免静默退回闭嘴层。"""

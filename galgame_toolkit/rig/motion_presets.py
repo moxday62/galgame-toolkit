@@ -77,8 +77,13 @@ def motion_targets(motion_id: str, elapsed: float) -> dict[str, float]:
         }
 
     if motion_id == "bounce":
-        # 起跳/落地激励由弹簧踢脚速度承担；这里只复位尾巴增强量。
-        return {"tail_boost": 0.0}
+        # 起跳上抛 -> 落地回落 -> 一次轻余弹；hop_y 为上抬量（归一化），
+        # chest_y 反向跟随产生身体下压/回弹，由后端弹簧垂直轴跟进。
+        t = elapsed
+        up = math.sin(min(t / 0.5, 1.0) * math.pi) * 0.55
+        if t > 0.5:
+            up += math.sin(min((t - 0.5) / 0.22, 1.0) * math.pi) * 0.16
+        return {"hop_y": up, "chest_y": -up * 0.35, "tail_boost": 0.0}
 
     if motion_id == "tailwag":
         return {

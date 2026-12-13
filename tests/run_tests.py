@@ -1444,7 +1444,7 @@ def test_rig_backend_applies_extra_state_and_linked_layers() -> None:
 
 
 def test_linked_layers_blend_across_close_threshold() -> None:
-    """闭眼在阈值区间内线性混合；边界值不应误触发，半闭态两层按比例可见。"""
+    """闭眼按参考曲线 ``1 - eye/0.75`` 线性混合；边界值不误触发，半闭态两层按比例可见。"""
 
     eye = RigPart(part_id="eye", name="眼", part_kind="eye", linked_ids=["eye_closed"])
     eye_closed = RigPart(part_id="eye_closed", name="闭眼", part_kind="eye")
@@ -1453,18 +1453,24 @@ def test_linked_layers_blend_across_close_threshold() -> None:
     backend = Rig2DBackend()
     backend.load_model("demo", rig)
 
-    # 阈值边界：睁度 0.35 恰好不闭眼，睁眼主层满透明、闭眼层隐藏
+    # 睁度 0.75 恰好不闭眼：睁眼主层满透明、闭眼层隐藏。
     backend.apply_state(RenderCharacter(character_id="demo", expression="neutral",
-                                       extra={"eye_l": 0.35, "eye_r": 0.35}))
+                                       extra={"eye_l": 0.75, "eye_r": 0.75}))
     poses = {p.part_id: p for p in backend.poses("demo")}
-    assert_true(poses["eye"].opacity == 100 and poses["eye_closed"].opacity == 0, "阈值边界不应触发闭眼")
+    assert_true(poses["eye"].opacity == 100 and poses["eye_closed"].opacity == 0, "边界睁度不应触发闭眼")
 
-    # 半闭：睁度 0.175，闭眼强度 0.5，两层各约 50
+    # 半闭：睁度 0.375，闭眼强度 0.5，两层各约 50。
     backend.apply_state(RenderCharacter(character_id="demo", expression="neutral",
-                                       extra={"eye_l": 0.175, "eye_r": 0.175}))
+                                       extra={"eye_l": 0.375, "eye_r": 0.375}))
     poses = {p.part_id: p for p in backend.poses("demo")}
     assert_true(abs(poses["eye_closed"].opacity - 50) <= 1, "半闭态闭眼层应约半透明")
     assert_true(abs(poses["eye"].opacity - 50) <= 1, "半闭态主层应约半透明")
+
+    # 全闭：睁度 0，主层隐藏、闭眼层满显。
+    backend.apply_state(RenderCharacter(character_id="demo", expression="neutral",
+                                       extra={"eye_l": 0.0, "eye_r": 0.0}))
+    poses = {p.part_id: p for p in backend.poses("demo")}
+    assert_true(poses["eye"].opacity == 0 and poses["eye_closed"].opacity == 100, "全闭态应主层隐藏、闭眼层满显")
 
 
 def test_head_pose_derives_runtime_head_state() -> None:
@@ -1593,6 +1599,175 @@ def test_spring_excited_by_head_velocity() -> None:
     spring = backend._springs["demo"].springs.get("bangs_x")
     assert_true(spring is not None, "应注册刘海弹簧段")
     assert_true(abs(spring.v) > 0.0, "头部角速度应给弹簧段注入速度")
+
+
+def test_play_motion_starts_preset_without_clip() -> None:
+    """缺陷15：内置参数曲线动作无需工程 MotionClip 即可播放；未知动作返回 False。"""
+
+    head = RigPart(part_id="head", name="头部", part_kind="head")
+    rig = CharacterRig(character_id="demo", parts=[head])  # 无 animations
+    backend = Rig2DBackend()
+    backend.load_model("demo", rig)
+
+    assert_true(backend.play_motion("demo", "bounce") is True, "内置动作不应依赖预置 MotionClip")
+    player = backend.player("demo")
+    assert_true(
+        player is not None and player.playing and player.current_motion_id == "bounce",
+        "动作应进入播放并记录动作 id",
+    )
+    assert_true(backend.play_motion("demo", "not_a_motion") is False, "未知动作应返回 False 而非抛异常")
+
+
+def test_bounce_drives_hop_y_vertical_spring() -> None:
+    """缺陷14/13：bounce 起跳量落到运行时 hop_y，垂直段弹簧走 y 轴并反映到部件位置。"""
+
+    head = RigPart(part_id="head", name="头部", part_kind="head")
+    body = RigPart(part_id="body", name="身体", part_kind="body", meta={"spring": {"segment": "chest_y"}})
+    hop = RigPart(part_id="hop", name="起跳", part_kind="body", meta={"spring": {"segment": "hop_y"}})
+    rig = CharacterRig(character_id="demo", parts=[head, body, hop])
+    backend = Rig2DBackend()
+    backend.load_model("demo", rig)
+
+    backend.apply_state(RenderCharacter(character_id="demo", expression="bounce"))
+    for _ in range(12):  # 推进到起跳段（约 0.2s）
+        backend.tick(1 / 60)
+
+    runtime = backend.runtime("demo")
+    assert_true(runtime is not None and runtime.hop_y > 0.05, "bounce 起跳量应落到运行时 hop_y")
+    hop_spring = backend._springs["demo"].springs.get("hop_y")
+    chest_spring = backend._springs["demo"].springs.get("chest_y")
+    assert_true(hop_spring is not None and chest_spring is not None, "垂直段弹簧应被注册")
+    assert_true(abs(hop_spring.y) > 0.0, "垂直段位移应走 y 轴")
+
+    poses = {p.part_id: p for p in backend.poses("demo")}
+    assert_true(poses["hop"].position[1] != 0.0, "起跳垂直偏移应反映到部件位置 y")
+
+
+def test_pipeline_layers_carry_spring_meta() -> None:
+    """缺陷11：管线默认部件应带弹簧段配置，使标定段能在后端注册。"""
+
+    from galgame_toolkit.rig.asset_pipeline import default_reference_layers
+
+    layers = {layer.part_id: layer for layer in default_reference_layers()}
+    expected = {
+        "whale_tail": "tail_base",
+        "back_hair": "back_hair",
+        "body": "chest_y",
+        "ear_left": "ear_left",
+        "ear_right": "ear_right",
+        "front_hair": "bangs_x",
+        "ahoge": "ahoge",
+    }
+    for part_id, segment in expected.items():
+        spring = layers[part_id].meta.get("spring", {})
+        assert_true(spring.get("segment") == segment, f"{part_id} 应挂弹簧段 {segment}")
+
+
+def test_spring_offset_uv_scale_magnitude() -> None:
+    """缺陷12：弹簧偏移按 UV 系数乘画布宽/高，不是小像素系数。"""
+
+    head = RigPart(part_id="head", name="头部", part_kind="head")
+    hair = RigPart(part_id="bangs_x", name="刘海", part_kind="hair", meta={"spring": {"segment": "bangs_x"}})
+    body = RigPart(part_id="body", name="身体", part_kind="body", meta={"spring": {"segment": "chest_y"}})
+    rig = CharacterRig(character_id="demo", parts=[head, hair, body])
+    backend = Rig2DBackend()
+    backend.load_model("demo", rig)
+
+    springs = backend._springs["demo"]
+    horizontal = springs.ensure("bangs_x")
+    horizontal.x = 1.0
+    vertical = springs.ensure("chest_y")
+    vertical.y = 1.0
+
+    poses = {p.part_id: p for p in backend.poses("demo")}
+    dx = poses["bangs_x"].position[0]
+    dy = poses["body"].position[1]
+    # 水平 ≈ 0.06*512≈30px，垂直 ≈ -0.08*768≈-61px；UV 系数量级，而非 6px 像素系数。
+    assert_true(10.0 < abs(dx) < 60.0, f"水平偏移应为 UV 系数量级，实际 {dx}")
+    assert_true(dy < -30.0, f"垂直段应上移（负 y），实际 {dy}")
+
+
+def test_lid_layer_not_faded_on_half_close() -> None:
+    """缺陷17：半闭时上眼睑皮肤基底不淡出，按强度下移覆盖；虹膜/睫毛随遮减少。"""
+
+    eye = RigPart(
+        part_id="eye_left_sclera", name="眼白", part_kind="eye",
+        linked_ids=["eye_left_iris", "eye_left_lid", "eye_left_lash", "eye_left_closed"],
+    )
+    iris = RigPart(part_id="eye_left_iris", name="虹膜", part_kind="eye")
+    lid = RigPart(part_id="eye_left_lid", name="眼皮", part_kind="eye")
+    lash = RigPart(part_id="eye_left_lash", name="睫毛", part_kind="eye")
+    closed = RigPart(part_id="eye_left_closed", name="闭眼", part_kind="eye")
+    rig = CharacterRig(character_id="demo", parts=[eye, iris, lid, lash, closed])
+    backend = Rig2DBackend()
+    backend.load_model("demo", rig)
+
+    backend.apply_state(RenderCharacter(character_id="demo", expression="neutral",
+                                       extra={"eye_l": 0.375, "eye_r": 0.375}))
+    poses = {p.part_id: p for p in backend.poses("demo")}
+    lid_pose = poses["eye_left_lid"]
+    assert_true(lid_pose.opacity == 100, "上眼睑皮肤基底不应随半闭淡出")
+    assert_true(abs(poses["eye_left_closed"].opacity - 50) <= 1, "闭眼层应按 0.5 强度显隐")
+    assert_true(poses["eye_left_iris"].opacity <= 51, "虹膜层应被眼皮遮住约一半")
+    assert_true(lid_pose.position[1] > 0.0, "眼皮层应向下位移覆盖上半眼")
+
+
+def test_iris_seed_adapts_non_blue_eye() -> None:
+    """缺陷18：暖色/粉橙瞳不依赖蓝相种子，回退饱和度+亮度检出虹膜。"""
+
+    if skip_if_missing_image(__name__):
+        return
+    import numpy as np
+    from galgame_toolkit.rig.extract import split_eye_components
+
+    W, H = 60, 60
+    head = np.full((H, W, 3), (235, 196, 180), dtype=np.uint8)
+    blank = np.full((H, W, 3), (235, 196, 180), dtype=np.uint8)
+    head[22:38, 20:40] = (180, 90, 110)  # 粉橙暖色瞳，非蓝相
+    head[20:24, 18:42] = (40, 30, 40)
+    head_rgba = np.dstack([head, np.full((H, W), 255, np.uint8)])
+    blank_rgba = np.dstack([blank, np.full((H, W), 255, np.uint8)])
+
+    sclera, iris, lid, lash, center, cy = split_eye_components(
+        head_rgba, blank_rgba, (10, 18, 50, 42)
+    )
+    assert_true(iris[..., 3].sum() > 0, "暖色瞳应能检出虹膜，不抛检测不到")
+
+
+def test_thin_eye_layers_warns_instead_of_silent() -> None:
+    """缺陷19：眼皮/睫毛像素过少时记录告警，不静默产出 0 像素层。"""
+
+    if skip_if_missing_image(__name__):
+        return
+    import logging
+    import numpy as np
+    from galgame_toolkit.rig.extract import split_eye_components
+
+    W, H = 60, 60
+    head = np.full((H, W, 3), (235, 196, 180), dtype=np.uint8)
+    blank = np.full((H, W, 3), (235, 196, 180), dtype=np.uint8)
+    head[22:38, 20:40] = (180, 90, 110)  # 未画睫毛/眼皮笔触，层像素应偏少
+    head_rgba = np.dstack([head, np.full((H, W), 255, np.uint8)])
+    blank_rgba = np.dstack([blank, np.full((H, W), 255, np.uint8)])
+
+    logger = logging.getLogger("galgame_toolkit.rig.extract")
+    records: list[str] = []
+
+    class _Capture(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            records.append(record.getMessage())
+
+    handler = _Capture()
+    logger.addHandler(handler)
+    try:
+        split_eye_components(head_rgba, blank_rgba, (10, 18, 50, 42))
+    finally:
+        logger.removeHandler(handler)
+
+    assert_true(
+        any("睫毛层仅" in m or "上眼睑层仅" in m for m in records),
+        "层像素过少应记录告警",
+    )
 
 
 def test_extract_diff_feature_accepts_float01_and_validates_shape() -> None:
@@ -2605,6 +2780,13 @@ def main() -> None:
         test_thinking_drifts_gaze_and_ahoge,
         test_single_motion_auto_stops_after_duration,
         test_spring_excited_by_head_velocity,
+        test_play_motion_starts_preset_without_clip,
+        test_bounce_drives_hop_y_vertical_spring,
+        test_pipeline_layers_carry_spring_meta,
+        test_spring_offset_uv_scale_magnitude,
+        test_lid_layer_not_faded_on_half_close,
+        test_iris_seed_adapts_non_blue_eye,
+        test_thin_eye_layers_warns_instead_of_silent,
     ]
     for test in tests:
         test()

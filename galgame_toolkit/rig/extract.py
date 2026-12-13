@@ -10,12 +10,15 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Sequence
 
 from .parts import CharacterRig, RigPart
+
+_logger = logging.getLogger("galgame_toolkit.rig.extract")
 
 
 def _require_np():
@@ -327,8 +330,20 @@ def split_eye_components(
     blue_chroma = bl - r
     iris_seed = eye_mask & (blue_chroma > iris_blue) & (lum > iris_lum)
     iy, ix = np.where(iris_seed)
+    # 自适应瞳色：蓝相种子不足时，回退用眼框内较暗、有一定饱和度的像素作种子，
+    # 不再只认蓝瞳；仍不足则抛出明确的标定不匹配提示。
     if len(ix) < iris_min_seed:
-        raise RuntimeError(f"眼框 {eye_box} 内检测不到虹膜")
+        chroma = np.maximum(np.maximum(r, g), bl) - np.minimum(np.minimum(r, g), bl)
+        alt_seed = eye_mask & (lum < 150.0) & (chroma > 18.0)
+        ay, ax = np.where(alt_seed)
+        if len(ax) >= iris_min_seed:
+            iris_seed = alt_seed
+            iy, ix = ay, ax
+    if len(ix) < iris_min_seed:
+        raise RuntimeError(
+            f"眼框 {eye_box} 内检测不到虹膜：当前瞳色与默认蓝相标定不匹配，"
+            "请核对眼框位置，或在工程层放宽 iris_blue/iris_lum 阈值"
+        )
     icx = float(np.median(ix))
     icy = float(np.median(iy))
     rx = max(14.0, (np.percentile(ix, 97) - np.percentile(ix, 3)) * 0.56)
@@ -447,6 +462,21 @@ def split_eye_components(
         else (y0 + icy - ry * 0.5) / H
     )
     iris_center = ((x0 + icx) / W, (y0 + icy) / H)
+
+    # 层像素下限告警：0 像素/几像素的眼皮、睫毛层不静默产出，明确提示标定或检出问题。
+    lid_px = int((lid_alpha > 0.1).sum())
+    lash_px = int((lash_alpha > 0.1).sum())
+    if lid_px < 24:
+        _logger.warning(
+            "上眼睑层仅 %d px（眼框 %s）：可能眼框/睫毛未检出，或瞳色与阈值标定不匹配",
+            lid_px, eye_box,
+        )
+    if lash_px < 12:
+        _logger.warning(
+            "睫毛层仅 %d px（眼框 %s）：可能睫毛压在虹膜内，或睫毛暗部阈值过严",
+            lash_px, eye_box,
+        )
+
     return sclera_full, iris_full, lid_skin_full, lash_full, iris_center, lash_cy
 
 

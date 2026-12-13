@@ -75,6 +75,8 @@ def spring_targets(
     wind = _field(runtime, "wind", 0.0)
     ear_drop = _field(runtime, "ear_drop", 0.0)
     tail_boost = _field(runtime, "tail_boost", 0.0)
+    hop_y = _field(runtime, "hop_y", 0.0)
+    chest_y = _field(runtime, "chest_y", 0.0)
     wind_gust = _wind_gust(wind, t)
     sway_idle = math.sin(t * 1.9) * 0.012
 
@@ -95,8 +97,8 @@ def spring_targets(
         "ear_right": ear_drop * 0.22 + math.sin(t * 1.8 + 0.4) * 0.015,
         "tail_base": tail_base,
         "tail_tip": tail_base * 1.55 + math.sin(t * wag_freq - 1.15) * wag_amp * 0.9,
-        "chest_y": 0.0,
-        "hop_y": 0.0,
+        "chest_y": chest_y,
+        "hop_y": hop_y,
     }
     return {seg: table[seg] for seg in segments if seg in table}
 
@@ -118,16 +120,22 @@ def spring_impulses(
     head_y = _field(runtime, "head_y", 0.0) * _HEAD_RANGE
     head_z = _field(runtime, "head_z", 0.0) * _HEAD_RANGE
     body_x = _field(runtime, "body_x", 0.0) * _BODY_RANGE
+    hop_y = _field(runtime, "hop_y", 0.0)
+    chest_y = _field(runtime, "chest_y", 0.0)
 
     prev_head_x = float(prev.get("head_x", 0.0)) * _HEAD_RANGE
     prev_head_y = float(prev.get("head_y", 0.0)) * _HEAD_RANGE
     prev_head_z = float(prev.get("head_z", 0.0)) * _HEAD_RANGE
     prev_body_x = float(prev.get("body_x", 0.0)) * _BODY_RANGE
+    prev_hop = float(prev.get("hop_y", 0.0))
+    prev_chest = float(prev.get("chest_y", 0.0))
 
     d_hx = (head_x - prev_head_x) / step
     d_hy = (head_y - prev_head_y) / step
     d_hz = (head_z - prev_head_z) / step
     d_bx = (body_x - prev_body_x) / step
+    d_hop = (hop_y - prev_hop) / step
+    d_chest = (chest_y - prev_chest) / step
 
     table: dict[str, float] = {
         "bangs_x": -d_hx * 0.015 - d_hz * 0.022,
@@ -141,7 +149,7 @@ def spring_impulses(
         "ear_right": -d_hy * 0.012,
         "tail_base": -d_bx * 0.025 - d_hz * 0.015,
         "tail_tip": 0.0,
-        "chest_y": 0.0,
-        "hop_y": 0.0,
+        "chest_y": d_chest * 0.6,
+        "hop_y": d_hop * 0.9,
     }
     return {seg: table[seg] for seg in segments if seg in table}

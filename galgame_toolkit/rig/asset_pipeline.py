@@ -222,11 +222,16 @@ def default_reference_layers() -> list[LayerSpec]:
     eye_links = ["iris", "lid", "lash", "closed"]
     eye_suffix = {"iris": "iris", "lid": "lid", "lash": "lash", "closed": "closed"}
     layers: list[LayerSpec] = [
-        LayerSpec("whale_tail", "Whale Tail", "whale_tail.png", "body", (24, 24), -3.4, [0.30, 0.72, 1.0, 0.45], False),
-        LayerSpec("back_hair", "Back Wavy Hair", "back_hair.png", "hair", (28, 32), -2.3, [0.38, 0.78, 1.0, 0.40], False),
-        LayerSpec("body", "Maid Dress & Body", "body.png", "body", (30, 36), -1.2, [0.60, 0.85, 1.0, 0.36], False),
-        LayerSpec("ear_left", "Left Whale Ear", "ear_left.png", "ear", (14, 14), -0.4, [0.35, 0.90, 0.95, 0.50], False),
-        LayerSpec("ear_right", "Right Whale Ear", "ear_right.png", "ear", (14, 14), -0.4, [0.35, 0.90, 0.95, 0.50], False),
+        LayerSpec("whale_tail", "Whale Tail", "whale_tail.png", "body", (24, 24), -3.4, [0.30, 0.72, 1.0, 0.45], False, [],
+                  {"spring": {"segment": "tail_base"}}),
+        LayerSpec("back_hair", "Back Wavy Hair", "back_hair.png", "hair", (28, 32), -2.3, [0.38, 0.78, 1.0, 0.40], False, [],
+                  {"spring": {"segment": "back_hair"}}),
+        LayerSpec("body", "Maid Dress & Body", "body.png", "body", (30, 36), -1.2, [0.60, 0.85, 1.0, 0.36], False, [],
+                  {"spring": {"segment": "chest_y"}}),
+        LayerSpec("ear_left", "Left Whale Ear", "ear_left.png", "ear", (14, 14), -0.4, [0.35, 0.90, 0.95, 0.50], False, [],
+                  {"spring": {"segment": "ear_left"}}),
+        LayerSpec("ear_right", "Right Whale Ear", "ear_right.png", "ear", (14, 14), -0.4, [0.35, 0.90, 0.95, 0.50], False, [],
+                  {"spring": {"segment": "ear_right"}}),
         LayerSpec("maid_headdress", "Maid Headdress", "maid_headdress.png", "headgear", (22, 16), 0.2, [0.92, 0.94, 1.0, 0.45], False),
         LayerSpec("face_base", "Face Skin Base", "face_base.png", "face", (32, 32), 0.8, [1.0, 0.65, 0.78, 0.45], False),
     ]
@@ -255,8 +260,10 @@ def default_reference_layers() -> list[LayerSpec]:
         LayerSpec("mouth_open", "Mouth Open", "mouth_open.png", "mouth", (12, 10), 1.60, [1.0, 0.55, 0.72, 0.55], True),
         LayerSpec("mouth_pout", "Mouth Pout", "mouth_pout.png", "mouth", (12, 8), 1.60, [1.0, 0.55, 0.72, 0.55], True),
         LayerSpec("mouth_surprised", "Mouth Surprised", "mouth_surprised.png", "mouth", (12, 10), 1.60, [1.0, 0.55, 0.72, 0.55], True),
-        LayerSpec("front_hair", "Front Hair & Bangs", "front_hair.png", "hair", (30, 30), 2.4, [0.25, 0.90, 1.0, 0.48], False),
-        LayerSpec("ahoge", "Ahoge (Cowlick)", "ahoge.png", "hair", (16, 16), 3.1, [0.40, 0.95, 1.0, 0.55], False),
+        LayerSpec("front_hair", "Front Hair & Bangs", "front_hair.png", "hair", (30, 30), 2.4, [0.25, 0.90, 1.0, 0.48], False, [],
+                  {"spring": {"segment": "bangs_x"}}),
+        LayerSpec("ahoge", "Ahoge (Cowlick)", "ahoge.png", "hair", (16, 16), 3.1, [0.40, 0.95, 1.0, 0.55], False, [],
+                  {"spring": {"segment": "ahoge"}}),
     ])
     return layers
 

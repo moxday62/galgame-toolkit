@@ -34,6 +34,8 @@ _BOUNDS: dict[str, tuple[float, float]] = {
     "breath": (0.0, 1.0),
     "wind": (-1.2, 1.2),
     "tail_boost": (0.0, 1.0),
+    "hop_y": (-1.0, 1.0),
+    "chest_y": (-1.0, 1.0),
 }
 
 # 参考 ``rig.js`` 每字段的逼近速率（每秒指数 k）。头部/身体/眉/腮红/耳/瞳用基准速率，
@@ -65,6 +67,8 @@ _DEFAULT_RATES: dict[str, float] = {
     "breath": RATE_BASE,
     "wind": RATE_BASE,
     "tail_boost": RATE_BASE,
+    "hop_y": RATE_BASE,
+    "chest_y": RATE_BASE,
 }
 
 _FLOAT_FIELDS = tuple(_BOUNDS.keys())
@@ -97,6 +101,8 @@ class RigRuntimeState:
     breath: float = 0.0
     wind: float = 0.0
     tail_boost: float = 0.0
+    hop_y: float = 0.0
+    chest_y: float = 0.0
     mouth_shape: str = "neutral"
     meta: dict[str, Any] = field(default_factory=dict)
 
