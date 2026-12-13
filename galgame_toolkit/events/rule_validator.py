@@ -35,6 +35,10 @@ class RuleReferenceValidator:
                     "effects": rule.effects or {},
                 }
             )
-            if rule.target_node and rule.target_node not in script.nodes:
-                report.missing_targets.append(rule.target_node)
+            target = rule.target_node
+            if target is None:
+                # 无跳转目标：纯效果规则，合法占位，不记缺失。
+                continue
+            if not target or target not in script.nodes:
+                report.missing_targets.append(target if target else "(空目标节点)")
         return report

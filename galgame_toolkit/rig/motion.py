@@ -68,6 +68,12 @@ class MotionClip:
     frames: list[MotionKeyframe] = field(default_factory=list)
     meta: dict[str, Any] = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        # 直接构造时 duration 缺省为 0：若已带帧，自动以末帧时间补齐，
+        # 避免把"未填时长"误当成循环时长 0。
+        if self.duration <= 0 and self.frames:
+            self.duration = max(f.time for f in self.frames)
+
     def add_frame(self, frame: MotionKeyframe) -> None:
         self.frames.append(frame)
         self.frames.sort(key=lambda item: item.time)
@@ -77,9 +83,16 @@ class MotionClip:
         errors: list[str] = []
         if self.duration < 0:
             errors.append("动作时长不能为负")
+        prev_time: float | None = None
         for index, frame in enumerate(self.frames):
             if frame.time < 0:
                 errors.append(f"关键帧 {index} 时间不能为负")
+            if prev_time is not None:
+                if frame.time < prev_time:
+                    errors.append(f"关键帧 {index} 时间逆序（{prev_time}s → {frame.time}s）")
+                elif frame.time == prev_time:
+                    errors.append(f"关键帧 {index - 1} 与 {index} 时间相同（{frame.time}s）")
+            prev_time = frame.time
             errors.extend([f"动作 {self.motion_id}: {item}" for item in frame.face.validate()])
         return errors
 

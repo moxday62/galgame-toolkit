@@ -273,7 +273,7 @@ def _tool_entries() -> list[ToolEntry]:
             inputs=["prompt", "output_dir", "backend_key?", "checkpoint?", "negative_prompt?", "width?", "height?", "steps?", "cfg?", "sampler?", "scheduler?", "seed?", "lora?", "lora_strength_model?", "lora_strength_clip?", "controlnet_name?", "controlnet_image?", "controlnet_strength?", "controlnet_mode?", "mask_image?", "inpaint_grow_mask?", "upscale_model?", "upscale_scale?", "reference_images?", "image_strength?", "endpoint?", "api_key?", "model?", "frame_spec?", "views?", "engine_endpoint?", "engine_kind?", "adapter?"],
             outputs=["GenerateResult"],
             shared_pipeline="asset-pipeline",
-            description="从文生图/图生图请求到落盘图片；backend_key 可选 comfyui（本机工作流）/ nano_banana（在线 Gemini 图像模型）/ procedural（程序化/Web 渲染，经适配器对接外部引擎，frame_spec 传帧规格、views 传目标通道视图）/ null（空后端）。reference_images 传本地参考图路径列表做角色一致性，image_strength 为 denoise 重绘强度（0~1）。ComfyUI 侧可选接入 LoRA（lora + 双强度）、ControlNet（控制模型 + 控制参考图 + 强度/模式）、Inpaint（mask_image 蒙版 + 膨胀像素）、Upscale（放大模型 + 倍数）；在线后端暂不透传这些节点参数。需要立绘、差分、背景、CG、皮套部件图时必须走绘图后端出真实 PNG 并落盘，不要用文字描述或纯色占位代替；后端不可用或未接入时返回失败与警告，不伪装成已出图。",
+            description="从文生图/图生图请求到落盘图片；backend_key 可选 comfyui（本机工作流）/ nano_banana（在线 Gemini 图像模型）/ procedural（程序化/Web 后端契约，未接引擎占位：经适配器对接外部引擎后才按帧规格与通道视图渲染，当前不产出图片；frame_spec 传帧规格、views 传目标通道视图）/ null（空后端）。reference_images 传本地参考图路径列表做角色一致性，image_strength 为 denoise 重绘强度（0~1）。ComfyUI 侧可选接入 LoRA（lora + 双强度）、ControlNet（控制模型 + 控制参考图 + 强度/模式）、Inpaint（mask_image 蒙版 + 膨胀像素）、Upscale（放大模型 + 倍数）；在线后端暂不透传这些节点参数。需要立绘、差分、背景、CG、皮套部件图时必须走绘图后端出真实 PNG 并落盘，不要用文字描述或纯色占位代替；后端不可用或未接入时返回失败与警告，不伪装成已出图。",
             side_effect=True,
         ),
         ToolEntry(

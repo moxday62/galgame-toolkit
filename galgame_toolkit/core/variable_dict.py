@@ -35,9 +35,10 @@ class VariableDictionary:
         errors: list[str] = []
         for key, definition in self.definitions.items():
             value = state.get_var(key)
-            if definition.type == "int" and not isinstance(value, int):
+            is_bool = isinstance(value, bool)
+            if definition.type == "int" and (is_bool or not isinstance(value, int)):
                 errors.append(f"变量 {key} 应为整数")
-            if definition.type == "float" and not isinstance(value, (int, float)):
+            if definition.type == "float" and (is_bool or not isinstance(value, (int, float))):
                 errors.append(f"变量 {key} 应为数值")
             if definition.type == "string" and not isinstance(value, str):
                 errors.append(f"变量 {key} 应为字符串")

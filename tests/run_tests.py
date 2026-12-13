@@ -551,6 +551,45 @@ def test_variable_dictionary() -> None:
     assert_true(errors == [], f"变量校验错误: {errors}")
 
 
+def test_validator_negative_edges() -> None:
+    """校验器负面边界：非法嘴型/越界数值/反向裁切框/类型与 choices 不符均应被报告。"""
+
+    from galgame_toolkit.rig.face import FaceMotionState
+
+    bad_mouth = FaceMotionState(mouth_shape="zzz")
+    assert_true(any("未知嘴型" in e for e in bad_mouth.validate()), "未知嘴型应被报告")
+
+    bad_range = FaceMotionState(eye_open_left=1.5, blush=-0.2)
+    range_errors = bad_range.validate()
+    assert_true(any("0~1" in e for e in range_errors), "越界面部数值应被报告")
+
+    invalid_crop = CropFrame(left=0.8, right=0.2, top=0.4, bottom=0.1)
+    crop_errors = invalid_crop.validate()
+    assert_true(any("左右" in e for e in crop_errors), "左右反向裁切框应被报告")
+    assert_true(any("上下" in e for e in crop_errors), "上下反向裁切框应被报告")
+    assert_true(CropFrame().validate() == [], "默认裁切框不应报错")
+
+    dictionary = VariableDictionary([
+        VariableDefinition(key="affection", type="int", default=0),
+        VariableDefinition(key="rank", type="string", default="A", choices=["A", "B"]),
+    ])
+    engine = GalGameEngine(build_script())
+    dictionary.apply_defaults(engine.state)
+
+    engine.state.set_var("affection", "high")
+    int_errors = dictionary.validate(engine.state)
+    assert_true(any("affection" in e for e in int_errors), "字符串赋给 int 变量应被报告")
+
+    engine.state.set_var("affection", True)
+    bool_errors = dictionary.validate(engine.state)
+    assert_true(any("affection" in e for e in bool_errors), "布尔值赋给 int 变量不应被当作整数")
+
+    engine.state.set_var("affection", 3)
+    engine.state.set_var("rank", "C")
+    choice_errors = dictionary.validate(engine.state)
+    assert_true(any("rank" in e for e in choice_errors), "choices 越界取值应被报告")
+
+
 def test_audio_manager_tracks_tracks_and_volume() -> None:
     audio = AudioManager(logger=lambda _: None)
     audio.play_bgm("audio/school.mp3", volume=0.8)
@@ -585,6 +624,15 @@ def test_event_rule_engine() -> None:
     broken_rule = EventRule(event_name="broken", conditions=[], target_node="missing_node")
     broken_report = RuleReferenceValidator().validate([broken_rule], build_script())
     assert_true("missing_node" in broken_report.missing_targets, "规则缺失目标节点应被报告")
+
+    # None 目标：纯效果规则，不记缺失；空串目标：填了但无效，应记缺失。
+    none_rule = EventRule(event_name="none", conditions=[], target_node=None)
+    none_report = RuleReferenceValidator().validate([none_rule], build_script())
+    assert_true(none_report.missing_targets == [], "无目标节点的纯效果规则不应记缺失")
+
+    empty_rule = EventRule(event_name="empty", conditions=[], target_node="")
+    empty_report = RuleReferenceValidator().validate([empty_rule], build_script())
+    assert_true(empty_report.missing_targets == ["(空目标节点)"], "空串目标节点应记缺失")
 
 
 def test_manifest_load() -> None:
@@ -978,6 +1026,25 @@ def test_settings_round_trip_preserves_ui_paths() -> None:
     assert_true(restored.fullscreen, "全屏开关应序列化还原")
     assert_true(restored.name_box_path == "ui/name.png", "名字框路径应序列化还原")
     assert_true(restored.choice_button_path == "ui/button.png", "选项按钮路径应序列化还原")
+
+
+def test_motion_clip_validate_time_order() -> None:
+    """动作帧时间轴校验：递增通过；逆序、同时间、负时间均应报错。"""
+
+    ok = MotionClip("idle", "待机", frames=[MotionKeyframe(0.0), MotionKeyframe(1.0)])
+    assert_true(ok.validate() == [], "时间递增的动作不应报错")
+
+    reversed_clip = MotionClip("rev", "逆序", frames=[MotionKeyframe(1.0), MotionKeyframe(0.0)])
+    rev_errors = reversed_clip.validate()
+    assert_true(any("逆序" in e for e in rev_errors), "帧时间逆序应被报告")
+
+    duplicate = MotionClip("dup", "同时间", frames=[MotionKeyframe(0.0), MotionKeyframe(0.0)])
+    dup_errors = duplicate.validate()
+    assert_true(any("时间相同" in e for e in dup_errors), "相邻帧同时间应被报告")
+
+    negative = MotionClip("neg", "负时间", frames=[MotionKeyframe(-1.0)])
+    neg_errors = negative.validate()
+    assert_true(any("不能为负" in e for e in neg_errors), "负帧时间应被报告")
 
 
 def test_rig_project_validates_parts_and_motion() -> None:
@@ -1910,6 +1977,27 @@ def test_visual_rgba_color_and_isolated_metric() -> None:
     assert_true(abs(share - 1.0) < 1e-9, f"中心异色像素孤立占比应为 1.0，实际 {share}")
 
 
+def test_visual_check_results_compare_thresholds() -> None:
+    """胶水层：度量结果对照阈值给出 CheckResult，而非只返回裸数值。"""
+
+    if skip_if_missing_image(__name__):
+        return
+    import numpy as np
+    from galgame_toolkit.visual.checks import check_isolated_pixels, check_palette_budget
+
+    solid = np.full((20, 20, 3), (120, 120, 120), dtype=np.uint8)
+    r1 = check_isolated_pixels(solid)
+    assert_true(r1.passed and "0.0000" in r1.detail, "纯色孤立像素应通过")
+    r2 = check_palette_budget(solid)
+    assert_true(r2.passed and "1 色" in r2.detail, "纯色色数应在预算内")
+
+    checker = np.zeros((20, 20, 3), dtype=np.uint8)
+    checker[::2, ::2] = (200, 30, 30)
+    checker[1::2, 1::2] = (30, 30, 200)
+    r3 = check_isolated_pixels(checker)
+    assert_true(not r3.passed, "棋盘格高孤立占比应判失败")
+
+
 def test_visual_frame_reproducibility() -> None:
     """确定性回放：同字节通过，异字节判失败。"""
 
@@ -2152,11 +2240,25 @@ def test_kit_figure_size_check() -> None:
     closeup = check_figure_size(30, 0.50, "closeup")
     assert_true(any("特写" in w for w in closeup), "特写角色低于 40 px 应告警")
 
+    unknown = check_figure_size(30, 0.32, "sidekick")
+    assert_true(any("角色类型" in w for w in unknown), "非法角色类型应告警")
+
 
 def test_kit_no_pop_band() -> None:
-    """逐 tick 不跳变度量：平稳帧通过；宽跳变/眼动超带宽失败。"""
+    """逐 tick 不跳变度量：平稳帧通过；宽跳变/眼动超带宽失败；空/单帧判失败。"""
 
     from galgame_toolkit.rig.kit import PoseFrame, check_no_pop
+
+    empty = check_no_pop([])
+    assert_true(not empty.passed and any("无可校验帧" in f for f in empty.failures), "空帧应判失败")
+    single = check_no_pop([PoseFrame(box=(0, 0, 20, 30))])
+    assert_true(not single.passed and any("无可校验帧" in f for f in single.failures), "单帧应判失败")
+
+    # 未提供签名（None）的多帧：不误报静止，也不累计静止帧。
+    unsigned = [PoseFrame(box=(0, 0, 20 + i, 30)) for i in range(5)]
+    rep_u = check_no_pop(unsigned)
+    assert_true(rep_u.passed, "无签名帧不应被判静止")
+    assert_true(rep_u.longest_still == 0, "无签名不累计静止帧")
 
     steady = [PoseFrame(box=(0, 0, 20, 30), look=(0, 0), key="a") for _ in range(5)]
     rep = check_no_pop(steady)
@@ -2175,20 +2277,57 @@ def test_kit_no_pop_band() -> None:
 
 
 def test_kit_loop_seam_check() -> None:
-    """循环片段首末帧姿态一致性校验；非循环片段直接通过。"""
+    """循环片段首末帧一致性校验；空/单帧判失败；嘴型/眉毛字符串与时间跨度纳入校验。"""
 
     from galgame_toolkit.rig.kit import check_loop_seam
 
-    def _kf(time: float, ox: float = 0.0, look_x: float = 0.0) -> MotionKeyframe:
+    def _kf(
+        time: float,
+        ox: float = 0.0,
+        look_x: float = 0.0,
+        mouth: str = "neutral",
+        brows: str = "neutral",
+    ) -> MotionKeyframe:
         key = MotionKeyframe(time=time, offset=(ox, 0.0))
         key.face.look_x = look_x
+        key.face.mouth_shape = mouth
+        key.face.brows = brows
         return key
 
+    zero = MotionClip("walk", "行走", loop=True, frames=[])
+    assert_true(any("无可校验帧" in w for w in check_loop_seam(zero)), "0 帧循环应告警")
+    one = MotionClip("walk", "行走", loop=True, frames=[_kf(0.0)])
+    assert_true(any("无可校验帧" in w for w in check_loop_seam(one)), "单帧循环应告警")
+
+    # 不显式传 duration：__post_init__ 应按末帧时间补齐，帧跨度递增则通过。
     closed = MotionClip(
         "walk", "行走", loop=True,
-        frames=[_kf(0.0, ox=1.0, look_x=0.2), _kf(1.0, ox=1.0, look_x=0.2)],
+        frames=[_kf(0.0, ox=1.0, look_x=0.2, mouth="A", brows="neutral"),
+                _kf(1.0, ox=1.0, look_x=0.2, mouth="A", brows="neutral")],
     )
+    assert_true(closed.duration == 1.0, "缺省 duration 应按末帧时间补齐")
     assert_true(check_loop_seam(closed) == [], "首尾一致的循环应通过")
+
+    mouth = MotionClip("talk", "说话", loop=True, frames=[_kf(0.0, mouth="closed"), _kf(1.0, mouth="open")])
+    warns_m = check_loop_seam(mouth)
+    assert_true(any("mouth_shape" in w for w in warns_m), "嘴型首尾不一致应告警")
+
+    brows = MotionClip("talk", "说话", loop=True, frames=[_kf(0.0, brows="neutral"), _kf(1.0, brows="angry")])
+    warns_b = check_loop_seam(brows)
+    assert_true(any("brows" in w for w in warns_b), "眉毛首尾不一致应告警")
+
+    # 两帧同时间（零跨度）：应判零间隔跳回。
+    zero_span = MotionClip("walk", "行走", loop=True, frames=[_kf(0.0), _kf(0.0)])
+    warns_z = check_loop_seam(zero_span)
+    assert_true(any("未递增" in w for w in warns_z), "首末帧零跨度应告警")
+
+    # 一帧 face=None、一帧为默认脸（睁眼 1.0）：兜底对齐默认值，不误报眼睛差异。
+    from galgame_toolkit.rig.face import FaceMotionState
+
+    mixed = MotionClip("idle", "待机", loop=True, frames=[_kf(0.0), _kf(1.0)])
+    mixed.frames[0].face = None  # type: ignore[assignment]
+    mixed.frames[1].face = FaceMotionState()
+    assert_true(check_loop_seam(mixed) == [], "None 与默认脸不应误报眼睛差异")
 
     seam = MotionClip(
         "walk", "行走", loop=True,
@@ -3097,6 +3236,7 @@ def main() -> None:
         test_kit_figure_size_check,
         test_kit_no_pop_band,
         test_kit_loop_seam_check,
+        test_visual_check_results_compare_thresholds,
         test_procedural_backend_degrades_without_engine,
         test_procedural_backend_adapter_renders_and_passes_spec,
         test_toolbox_generate_artwork_wires_procedural,
@@ -3136,6 +3276,7 @@ def main() -> None:
         test_rollback_manager,
         test_history_viewer,
         test_variable_dictionary,
+        test_validator_negative_edges,
         test_audio_manager_tracks_tracks_and_volume,
         test_event_rule_engine,
         test_manifest_load,
@@ -3158,6 +3299,7 @@ def main() -> None:
         test_engine_inserts_cg_layer_from_resources,
         test_main_menu_navigates_entries,
         test_settings_round_trip_preserves_ui_paths,
+        test_motion_clip_validate_time_order,
         test_rig_project_validates_parts_and_motion,
         test_rig_pose_evaluator_interpolates_and_accumulates,
         test_motion_player_loops_stops_and_rejects_unknown,
@@ -3229,14 +3371,27 @@ def main() -> None:
         test_visual_rgba_color_and_isolated_metric,
         test_visual_frame_reproducibility,
     ]
+    failures: list[tuple[str, Exception]] = []
+    passed = 0
     for test in tests:
-        test()
-        if test.__name__ in SKIPPED:
-            print(f"[SKIP] {test.__name__}（可选依赖缺失）")
+        name = test.__name__
+        try:
+            test()
+        except Exception as exc:  # 单条失败不中断其余套件，保留全局状态
+            failures.append((name, exc))
+            print(f"[FAIL] {name}: {exc}")
+            continue
+        if name in SKIPPED:
+            print(f"[SKIP] {name}（可选依赖缺失）")
         else:
-            print(f"[PASS] {test.__name__}")
+            passed += 1
+            print(f"[PASS] {name}")
     skipped = len(SKIPPED)
-    print(f"\n全部 {len(tests)} 项测试完成，通过 {len(tests) - skipped} 项，跳过 {skipped} 项。")
+    print(f"\n全部 {len(tests)} 项测试完成，通过 {passed} 项，失败 {len(failures)} 项，跳过 {skipped} 项。")
+    if failures:
+        for name, exc in failures:
+            print(f"  失败: {name}: {exc}")
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

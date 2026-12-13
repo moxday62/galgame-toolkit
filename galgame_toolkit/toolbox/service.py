@@ -554,10 +554,10 @@ def generator_backend_summary() -> dict[str, list[dict[str, Any]]]:
         nano,
         {
             "backend_key": "procedural",
-            "display_name": "程序化 / Web 渲染引擎",
+            "display_name": "程序化 / Web 后端契约（占位，未接引擎）",
             "source_type": "procedural_engine",
-            "capability": "经适配器对接外部程序化/Web 引擎（如像素游戏/动画/角色表引擎），按帧规格与通道视图渲染；实时光照、多 pass 通道、分层视差等由引擎侧完成",
-            "runtime_requirement": "已注入引擎适配器，或配置程序化引擎端点；浏览器/渲染环境按引擎要求具备",
+            "capability": "契约占位：经适配器对接外部程序化/Web 引擎（如像素游戏/动画/角色表引擎）后，按帧规格与通道视图渲染；当前未接入可运行引擎，不产出图片。实时光照、多 pass 通道、分层视差等由引擎侧完成",
+            "runtime_requirement": "需先注入引擎适配器或配置程序化引擎端点；当前未对接，浏览器/渲染环境按引擎要求具备",
             "maturity": "contract-ready",
             "notes": "本工具库不内置 WebGL2 引擎；未接入时降级占位，不伪装出图。跨进程引擎对接为后续集成项。",
         },

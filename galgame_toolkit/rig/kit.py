@@ -280,6 +280,8 @@ HEAD_SHARE_MIN = 0.30
 CLOSEUP_MIN = 80
 CLOSEUP_FLOOR = 40
 
+VALID_FIGURE_ROLES = ("hero", "npc", "crowd", "closeup")
+
 
 def check_figure_size(height_px: float, head_share: float, role: str = "hero") -> list[str]:
     """检查角色身高与头身比下限，返回告警列表（空表示通过）。
@@ -289,6 +291,8 @@ def check_figure_size(height_px: float, head_share: float, role: str = "hero") -
     """
 
     warnings: list[str] = []
+    if role not in VALID_FIGURE_ROLES:
+        warnings.append(f"未知角色类型 {role!r}，合法值：{VALID_FIGURE_ROLES}")
     floor = CLOSEUP_MIN if role == "closeup" else BODY_PX_MIN
     if height_px < floor:
         warnings.append(f"角色身高 {height_px:.0f} px 低于 {floor} px 下限")
@@ -315,12 +319,13 @@ class PoseFrame:
     """一帧包围盒与视线快照，供 no-pop 度量。
 
     ``box`` 为 ``(x0, y0, x1, y1)``；``look`` 为视线 ``(look_x, look_y)``；
-    ``key`` 为像素签名，相邻帧签名相同判为静止。
+    ``key`` 为像素签名，相邻帧签名相同判为静止。``key`` 为 ``None`` 表示未提供
+    签名，该帧不参与静止判定，不会被当成「与上一帧相同」。
     """
 
     box: tuple[float, float, float, float]
     look: tuple[float, float] = (0.0, 0.0)
-    key: str = ""
+    key: str | None = None
 
 
 @dataclass(frozen=True)
@@ -352,9 +357,19 @@ def check_no_pop(frames: Sequence[PoseFrame]) -> NoPopReport:
     """对照 §13 带宽检查相邻帧：包围盒宽/高变化、视线位移、最长静止帧。
 
     带宽：宽 ≤4 px/tick、高 ≤3 px/tick、视线 ≤4 px/tick、静止 ≤20 ticks。
+    少于 2 帧视为无可校验帧，返回明确 failure，不放行通过。
     """
 
     failures: list[str] = []
+    if len(frames) < 2:
+        return NoPopReport(
+            max_width_step=0.0,
+            max_height_step=0.0,
+            max_eye_travel=0.0,
+            longest_still=0,
+            failures=("无可校验帧（至少 2 帧）",),
+        )
+
     max_w = max_h = max_eye = 0.0
     longest_still = 0
     still = 0
@@ -369,7 +384,11 @@ def check_no_pop(frames: Sequence[PoseFrame]) -> NoPopReport:
             dh = abs(h - ph)
             eye = abs(frame.look[0] - prev.look[0]) + abs(frame.look[1] - prev.look[1])
             max_w, max_h, max_eye = max(max_w, dw), max(max_h, dh), max(max_eye, eye)
-            still = still + 1 if frame.key == prev.key else 0
+            # 仅当两帧都提供签名时才判静止；任一为 None 不视为静止延续。
+            if prev.key is not None and frame.key is not None:
+                still = still + 1 if frame.key == prev.key else 0
+            else:
+                still = 0
             longest_still = max(longest_still, still)
         prev = frame
 
@@ -396,15 +415,28 @@ def check_no_pop(frames: Sequence[PoseFrame]) -> NoPopReport:
 # ---------------------------------------------------------------------------
 
 
-def _frame_pose(frame: Any) -> dict[str, float]:
-    """取关键帧姿态可比量（位移/旋转/缩放/透明度/面部）。"""
+def _frame_pose(frame: Any) -> dict[str, Any]:
+    """取关键帧姿态可比量（位移/旋转/缩放/透明度/面部）。
+
+    数值量返回 float，嘴型/眉毛返回字符串；比较时按类型分别走差值或相等判断。
+    """
 
     face = getattr(frame, "face", None)
 
+    # 眼睛开合的真实默认值为睁眼 1.0；其余数值量默认 0.0。
+    _EYE_OPEN_FIELDS = ("eye_open_left", "eye_open_right")
+
     def face_value(name: str, default: float = 0.0) -> float:
+        eye_open = name in _EYE_OPEN_FIELDS
+        fallback = 1.0 if eye_open else default
+        if face is None:
+            return fallback
+        return float(getattr(face, name, fallback))
+
+    def face_str(name: str, default: str = "neutral") -> str:
         if face is None:
             return default
-        return float(getattr(face, name, default))
+        return str(getattr(face, name, default))
 
     return {
         "offset_x": float(frame.offset[0]),
@@ -419,23 +451,42 @@ def _frame_pose(frame: Any) -> dict[str, float]:
         "look_x": face_value("look_x"),
         "look_y": face_value("look_y"),
         "blush": face_value("blush"),
+        "mouth_shape": face_str("mouth_shape", "neutral"),
+        "brows": face_str("brows", "neutral"),
     }
 
 
 def check_loop_seam(clip: MotionClip, tol: float = 1e-6) -> list[str]:
     """校验循环片段首末帧姿态一致（无缝闭环），返回告警列表（空表示通过）。
 
-    非循环片段直接通过；循环片段比较首末帧各姿态量，差值超过 ``tol`` 记告警。
+    非循环片段直接通过；循环片段帧数不足时记明确 failure。比较首末帧各姿态量：
+    数值量差值超过 ``tol``、字符串量不一致均记告警；另校验首末帧时间跨度递增，
+    零跨度/未递增判为零间隔跳回。
     """
 
-    if not clip.loop or len(clip.frames) < 2:
-        return []
-
-    first = _frame_pose(clip.frames[0])
-    last = _frame_pose(clip.frames[-1])
     warnings: list[str] = []
-    for key in first:
-        diff = abs(first[key] - last[key])
-        if diff > tol:
-            warnings.append(f"循环首尾帧 {key} 差 {diff:.4f}，未闭环")
+    if not clip.loop:
+        return warnings
+    if len(clip.frames) < 2:
+        warnings.append("循环动作无可校验帧（至少 2 帧），无法判定闭环")
+        return warnings
+
+    first = clip.frames[0]
+    last = clip.frames[-1]
+    first_pose = _frame_pose(first)
+    last_pose = _frame_pose(last)
+
+    for key, first_value in first_pose.items():
+        last_value = last_pose[key]
+        if isinstance(first_value, str) or isinstance(last_value, str):
+            if str(first_value) != str(last_value):
+                warnings.append(f"循环首尾帧 {key} 不一致（{first_value} vs {last_value}）")
+        elif abs(first_value - last_value) > tol:
+            warnings.append(f"循环首尾帧 {key} 差 {abs(first_value - last_value):.4f}，未闭环")
+
+    span = last.time - first.time
+    if span <= tol:
+        warnings.append(
+            f"循环首末帧时间未递增（{first.time}s → {last.time}s），存在零间隔跳回"
+        )
     return warnings

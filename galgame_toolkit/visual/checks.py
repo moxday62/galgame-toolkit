@@ -230,6 +230,22 @@ def palette_within_budget(colors: int, budget: int = PALETTE_COLORS_MAX) -> bool
     return 0 <= colors <= budget
 
 
+def check_isolated_pixels(img: Any) -> CheckResult:
+    """孤立像素占比对照上限给出单项检查结果（度量 → 阈值 → 结论）。"""
+
+    share = isolated_pixel_share(img)
+    ok = share <= ISOLATED_PIXEL_SHARE_MAX
+    return CheckResult("孤立像素", ok, f"{share:.4f} vs 上限 {ISOLATED_PIXEL_SHARE_MAX}")
+
+
+def check_palette_budget(img: Any, budget: int = PALETTE_COLORS_MAX) -> CheckResult:
+    """调色板色数对照预算给出单项检查结果（度量 → 阈值 → 结论）。"""
+
+    colors = unique_color_count(img)
+    ok = palette_within_budget(colors, budget)
+    return CheckResult("调色板色数", ok, f"{colors} 色 vs 预算 {budget}")
+
+
 # ---------------------------------------------------------------------------
 # 确定性回放校验
 # ---------------------------------------------------------------------------

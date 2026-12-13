@@ -182,7 +182,7 @@ errors = validate_comfy_workflow(workflow)
 | `null` | 占位后端，不采样、不产图，只返回请求规格与失败标记 | 已接入 |
 | `comfyui` | 本机 ComfyUI HTTP 工作流。文生图：CheckpointLoaderSimple → CLIPTextEncode（正/负）→ EmptyLatentImage → KSampler → VAEDecode → SaveImage；图生图：LoadImage → VAEEncode（或 VAEEncodeForInpaint）→ KSampler（denoise=重绘强度）→ VAEDecode → SaveImage。可选接入 LoraLoader、LoadControlNetModel + ControlNetApplyAdvanced、UpscaleModelLoader + ImageUpscaleWithModel | 工作流构造/校验/提交/轮询/下载已接入；参考图/控制图/蒙版先上传到 input 目录再引用文件名；真实采样按本机模型适配 |
 | `nano_banana` | 在线图像生成后端（Nano Banana / Gemini Flash Image）：按提示词出立绘、差分、背景、CG 等位图；可携带本地参考图做多模态图生图/角色一致性，HTTP 接口可换端点/模型；LoRA/ControlNet/Inpaint/Upscale 节点链不透传到在线后端 | 接口、凭证读取与诚实降级已落地；未在内网实测真实采样，参考图字段以官方文档为准 |
-| `procedural` | 程序化 / Web 渲染后端：经适配器对接外部程序化引擎（像素游戏/动画/角色表类），按帧规格与通道视图渲染；实时光照、多 pass 通道、分层视差等由引擎侧完成。工具库不内置 WebGL2 引擎，引擎进程/浏览器细节封闭在适配器内 | 后端契约、`ping` 探测与分级降级占位已落地；跨进程引擎对接为后续集成项，未接入时返回失败与明确原因，不伪装出图 |
+| `procedural` | 程序化 / Web 后端**契约占位**：经适配器对接外部程序化引擎（像素游戏/动画/角色表类）后，才按帧规格与通道视图渲染；当前未接入可运行引擎，不产出图片。实时光照、多 pass 通道、分层视差等由引擎侧完成。工具库不内置 WebGL2 引擎，引擎进程/浏览器细节封闭在适配器内 | 后端契约、`ping` 探测与分级降级占位已落地；跨进程引擎对接为后续集成项，未接入时返回失败与明确原因，不伪装出图 |
 
 `GenerateRequest` 字段：`prompt`、`negative_prompt`、`seed`（None 由后端自取）、`width/height`、`steps`、`cfg`、`sampler`、`scheduler`、`checkpoint`、`lora`（LoRA 名）、`lora_strength_model`/`lora_strength_clip`（LoRA 双强度）、`controlnet_name`/`controlnet_image`/`controlnet_strength`/`controlnet_mode`（ControlNet 模型、控制参考图、强度、模式）、`mask_image`/`inpaint_grow_mask`（Inpaint 蒙版与膨胀像素）、`upscale_model`/`upscale_scale`（放大模型与倍数）、`reference_images`（本地参考图路径列表）、`image_strength`（denoise 重绘强度 0~1，越大越偏离参考图）、`meta`。后端不可用、缺节点、模型不可用、超时或下载失败时，`GenerateResult.success=False` 并给出明确 `warnings`，不伪装成已出图。参考图路径本地不存在时，ComfyUI 后端降级为文生图并告警；Nano Banana 后端忽略缺失参考图并在警告中列出。可选节点所需模型未在本机对应目录时，服务端会报缺模型错误，由调用方补模型，工具库不随包携带权重。
 
@@ -207,7 +207,7 @@ galgame-toolkit generate "按线稿生成立绘" --out examples/assets/character
 # 调用 Nano Banana 在线模型出图；凭证缺省读环境变量 NANO_BANANA_API_KEY / GEMINI_API_KEY，不落盘；LoRA/ControlNet/Inpaint/放大不透传到在线后端
 galgame-toolkit generate "1girl, silver hair, school uniform, standing" --out examples/assets/characters/heroine --backend nano_banana --width 1024 --height 1536 --model gemini-2.5-flash-image --reference examples/assets/characters/heroine/ref_main.png --image-strength 0.6
 
-# 程序化/Web 渲染途径：适配器在代码层注入（ProceduralEngineAdapter.render 返回 PNG 字节），
+# 程序化/Web 后端契约（占位，未接引擎）：适配器在代码层注入（ProceduralEngineAdapter.render 返回 PNG 字节），
 # engine_endpoint 可走环境变量 PROCEDURAL_ENGINE_ENDPOINT；未对接引擎时降级占位，不出图。
 galgame-toolkit generate "像素小镇夜景" --out examples/assets/backgrounds --backend procedural --width 480 --height 270 --engine-kind pixelcore
 ```
@@ -974,12 +974,13 @@ print(report.ok, report.missing_images, report.missing_audio)
 
 - **六族要素**：`PlaneSpec`（深度平面/视差/雾占比/细节层级）、`ShapeSpec`（轮廓/边缘/重复配方）、`FormSpec`（形体/法线/深度偏移/u-v）、`MaterialSpec`（斜坡/重复单元/光照响应/投影）、`LightSpec`（主光/补光/灯体/投影/雾/反射/光泽/透光/辉光）、`MotionSpec`（部件/算子/驱动/周期/振幅/循环长度），汇总为 `FrameSpec`，可 `to_dict / from_dict` 往返；角色表用 `views / cells / parts / loops` 口径。
 - **QA 通道注册表**：`QA_VIEWS` 登记 final/prelut/albedo/normal/depth/emissive/light/occluder/material/shadow/occlusion/fog/bloom 共 13 通道，各标注要素族与检查项；`FAMILY_VIEWS` 给出族→通道归属。
-- **离线度量**：`isolated_pixel_share`（孤立像素占比，上限 1%）、`unique_color_count`（色数，调色板上限 256）、`palette_within_budget`；`frames_reproducible` 校验同 seed/同 t 采样字节一致。阈值常量集中在 `galgame_toolkit.visual.checks`，工程层可按题材覆盖。
+- **离线度量**：`isolated_pixel_share`（孤立像素占比，上限 1%）、`unique_color_count`（色数，调色板上限 256）、`palette_within_budget`；`frames_reproducible` 校验同 seed/同 t 采样字节一致。`check_isolated_pixels` / `check_palette_budget` 把度量结果对照阈值直接给出 `CheckResult`（度量 → 阈值 → 结论）。阈值常量集中在 `galgame_toolkit.visual.checks`，工程层可按题材覆盖。
 
 ```python
-from galgame_toolkit.visual import FrameSpec, PlaneSpec, QA_VIEWS, isolated_pixel_share
+from galgame_toolkit.visual import FrameSpec, PlaneSpec, QA_VIEWS, check_isolated_pixels
 
 spec = FrameSpec(deliverable="still", planes=[PlaneSpec("sky", "夜空", depth_band=0.05)])
+report = check_isolated_pixels(image)
 ```
 
 ### 角色 kit 口径校验（`rig/kit.py`）
@@ -990,8 +991,8 @@ spec = FrameSpec(deliverable="still", planes=[PlaneSpec("sky", "夜空", depth_b
 - **步态参数**：`GaitSpec` 描述走/跑的站位占比、半步幅、起伏、抬脚、摆臂、前倾与步速（按身高 H 归一化），`validate_gait` 对照 §5 区间给出越界告警，`stride_phase` 取步态相位；
 - **接触阴影**：`ContactShadowSpec` 记录落地软阴影宽度、层数与基础不透明度；随离地高度收缩淡化，达到 1.5 倍宽度消失，`effective_alpha` 输出淡化后不透明度；
 - **尺寸/头身比**：`check_figure_size` 校验身高下限、头占比下限，区分主角 / 人群 / 特写；
-- **逐 tick 不跳变**：`PoseFrame` 记录包围盒与视线快照，`check_no_pop` 度量相邻帧包围盒宽/高变化、视线位移与最长静止帧，对照 §13 带宽；
-- **循环无缝**：`check_loop_seam` 比较循环片段首末帧姿态量（位移/旋转/缩放/透明度/面部），超差记告警。
+- **逐 tick 不跳变**：`PoseFrame` 记录包围盒与视线快照，`check_no_pop` 度量相邻帧包围盒宽/高变化、视线位移与最长静止帧，对照 §13 带宽；少于 2 帧判无可校验帧，`key` 为 `None`（未提供签名）不参与静止判定，不会被当成「与上一帧相同」；
+- **循环无缝**：`check_loop_seam` 比较循环片段首末帧姿态量（位移/旋转/缩放/透明度/眼开合/嘴型/眉毛/视线/腮红），数值走差值、字符串走相等比较；另校验首末帧时间跨度递增，零跨度/未递增判为零间隔跳回；帧数不足记明确告警。
 
 ```python
 from galgame_toolkit.rig.kit import GaitSpec, validate_gait, check_no_pop, PoseFrame
