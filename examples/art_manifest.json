@@ -1,0 +1,66 @@
+{
+  "characters": [
+    {
+      "character_id": "luna",
+      "name": "露娜",
+      "pose": "standing",
+      "default_expression": "smile",
+      "default_outfit": "school_uniform",
+      "palette": ["#6C8EBF", "#EEEEEE", "#222831"],
+      "canvas": [1024, 1536],
+      "body_range": "full_body",
+      "critical_regions": ["legs", "arms", "hair"],
+      "crop_frame": {
+        "left": 0.04,
+        "top": 0.02,
+        "right": 0.96,
+        "bottom": 0.98,
+        "preserve_body": true,
+        "padding": 16
+      },
+      "border_rule": {
+        "strategy": "keep",
+        "detect_color_border": true,
+        "detect_line_border": true,
+        "detect_shadow_halo": true,
+        "max_border_ratio": 0.08,
+        "feather_edges": true,
+        "keep_body_margin": 12,
+        "preserve_regions": ["legs", "arms", "hair", "skirt"]
+      },
+      "portraits": [
+        {"expression": "smile", "path": null},
+        {"expression": "happy", "path": null},
+        {"expression": "gentle", "path": null}
+      ],
+      "outfits": [
+        {
+          "outfit_id": "school_uniform",
+          "name": "校服",
+          "base_path": null,
+          "portraits": {}
+        }
+      ],
+      "meta": {
+        "style": "日系平涂",
+        "background": "透明底"
+      }
+    }
+  ],
+  "backgrounds": [
+    {
+      "background_id": "school_gate",
+      "name": "校门",
+      "path": "backgrounds/school_gate.png",
+      "lighting": "day",
+      "canvas": [1280, 720]
+    },
+    {
+      "background_id": "classroom",
+      "name": "教室",
+      "path": "backgrounds/classroom.png",
+      "lighting": "day",
+      "canvas": [1280, 720]
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+# Python 缓存
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+
+# 本地测试产物与素材衍生图（不随仓库打包分发）
+tests/matting_test/
+tests/generator_test/
+*.cutout.png
+
+# 第三方开源仓库本地对照副本（仅作本地参考，不随本仓库分发）
+reference/
+
+# 本地模型缓存
+.rembg/
+
+# 编辑器/系统临时文件
+.DS_Store
+Thumbs.db

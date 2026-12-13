@@ -1,0 +1,85 @@
+{
+  "character_id": "luna",
+  "model_format": "ruic",
+  "parts": [
+    {
+      "part_id": "body",
+      "name": "身体",
+      "part_kind": "body",
+      "image_path": "characters/luna/uniform.png",
+      "parent_id": null,
+      "position": [0.0, 0.0],
+      "size": [240.0, 360.0],
+      "pivot": [120.0, 360.0],
+      "rotation": 0.0,
+      "opacity": 100,
+      "visible": true,
+      "bounds": null,
+      "meta": {
+        "variants": {
+          "school_uniform": "characters/luna/uniform.png",
+          "winter": "characters/luna/uniform.png"
+        }
+      }
+    },
+    {
+      "part_id": "head",
+      "name": "头部",
+      "part_kind": "head",
+      "image_path": "characters/luna/smile.png",
+      "parent_id": "body",
+      "position": [0.0, -120.0],
+      "size": [180.0, 180.0],
+      "pivot": [90.0, 150.0],
+      "rotation": 0.0,
+      "opacity": 100,
+      "visible": true,
+      "bounds": null,
+      "meta": {}
+    }
+  ],
+  "meshes": [
+    {
+      "mesh_id": "face_mesh",
+      "part_id": "head",
+      "grid_size": 10.0,
+      "bounds": null,
+      "control_points": [],
+      "meta": {}
+    }
+  ],
+  "animations": {
+    "blink": {
+      "motion_id": "blink",
+      "label": "眨眼",
+      "loop": true,
+      "duration": 0.4,
+      "frames": [
+        {
+          "time": 0.0,
+          "face": {
+            "eye_open_left": 1.0,
+            "eye_open_right": 1.0,
+            "mouth_shape": "neutral",
+            "mouth_open": 0.0,
+            "look_x": 0.0,
+            "look_y": 0.0,
+            "blush": 0.0,
+            "brows": "neutral",
+            "meta": {}
+          },
+          "rotation": 0.0,
+          "offset": [0.0, 0.0],
+          "scale": 1.0,
+          "opacity": 100,
+          "part_id": "head",
+          "meta": {}
+        }
+      ],
+      "meta": {}
+    }
+  },
+  "meta": {
+    "note": "示例绑定工程；不含第三方模型素材。"
+  }
+}

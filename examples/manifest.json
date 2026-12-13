@@ -1,0 +1,79 @@
+{
+  "asset_root": "assets",
+  "characters": {
+    "luna": {
+      "name": "露娜",
+      "default_expression": "smile",
+      "default_outfit": "school_uniform",
+      "portraits": {
+        "smile": "characters/luna/smile.png",
+        "happy": "characters/luna/happy.png",
+        "gentle": "characters/luna/gentle.png"
+      },
+      "outfits": {
+        "school_uniform": "characters/luna/uniform.png"
+      },
+      "expressions": {
+        "smile": {
+          "face": {"mouth_shape": "half_A", "eye_open_left": 1.0, "eye_open_right": 1.0, "blush": 0.3}
+        },
+        "happy": {
+          "face": {"mouth_shape": "A", "eye_open_left": 0.8, "eye_open_right": 0.8, "blush": 0.5}
+        }
+      },
+      "model_format": "ruic",
+      "rig_path": "../rigs/luna_rig.json"
+    }
+  },
+  "backgrounds": {
+    "school_gate": {
+      "path": "backgrounds/school_gate.png",
+      "overlay_color": null
+    },
+    "classroom": {
+      "path": "backgrounds/classroom.png",
+      "overlay_color": null
+    }
+  },
+  "cg": {
+    "memory_bridge": {
+      "name": "记忆中的走廊",
+      "path": "cg/memory_bridge.png",
+      "layer": "cg",
+      "scale": 1.0
+    }
+  },
+  "ui": {
+    "dialogue_box": {
+      "name": "对话框底图",
+      "path": "ui/dialogue_box.png",
+      "kind": "dialogue_box",
+      "position": "bottom"
+    },
+    "dialogue_border": {
+      "name": "对话框边框",
+      "path": "ui/dialogue_border.png",
+      "kind": "border",
+      "position": "bottom"
+    },
+    "name_box": {
+      "name": "说话人名字框",
+      "path": "ui/name_box.png",
+      "kind": "name_box",
+      "position": "top_left"
+    },
+    "choice_button": {
+      "name": "选项按钮",
+      "path": "ui/choice_button.png",
+      "kind": "choice_button"
+    }
+  },
+  "audio": {
+    "morning_bgm": {
+      "path": "audio/morning.mp3",
+      "kind": "bgm",
+      "loop": true,
+      "volume": 1.0
+    }
+  }
+}

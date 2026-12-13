@@ -1,0 +1,99 @@
+{
+  "initial_variables": {
+    "affection": 0,
+    "player_name": "主角"
+  },
+  "initial_flags": ["prologue_started"],
+  "nodes": [
+    {
+      "id": "prologue_01",
+      "speaker": "露娜",
+      "text": "早上好，{{player_name}}。你终于来到这所学校了。",
+      "background": "school_gate",
+      "character": {
+        "character_id": "luna",
+        "position": "center",
+        "expression": "smile",
+        "outfit": "school_uniform"
+      },
+      "bgm": "morning_bgm",
+      "choices": [
+        {
+          "text": "主动打招呼",
+          "next": "prologue_02",
+          "effects": {
+            "affection": 2,
+            "flag": "spoke_first"
+          }
+        },
+        {
+          "text": "安静点头",
+          "next": "prologue_03",
+          "effects": {
+            "affection": 0
+          }
+        },
+        {
+          "text": "（悄悄递上笔记）",
+          "next": "prologue_03",
+          "conditions": [
+            {"type": "flag", "flag": "has_notes"}
+          ],
+          "effects": {
+            "affection": 1,
+            "add_variables": {"clue_count": 1}
+          }
+        }
+      ]
+    },
+    {
+      "id": "prologue_02",
+      "speaker": "露娜",
+      "text": "看来你比我想象中更开朗呢。",
+      "background": "school_gate",
+      "character": {
+        "character_id": "luna",
+        "position": "center",
+        "expression": "happy",
+        "outfit": "school_uniform"
+      },
+      "next": "prologue_04"
+    },
+    {
+      "id": "prologue_03",
+      "speaker": "露娜",
+      "text": "你似乎有点怕生，不过没关系，慢慢来就好。",
+      "background": "school_gate",
+      "character": {
+        "character_id": "luna",
+        "position": "center",
+        "expression": "gentle",
+        "outfit": "school_uniform"
+      },
+      "next": "prologue_04"
+    },
+    {
+      "id": "prologue_04",
+      "speaker": "系统",
+      "text": "序幕结束，后续可以根据好感度进入不同路线。",
+      "background": "classroom",
+      "cg": "memory_bridge",
+      "cg_state": {
+        "layer": "cg",
+        "scale": 1.0,
+        "visible": true
+      },
+      "conditions": [
+        {"type": "expression", "expression": "affection >= 0"}
+      ],
+      "next_fallback": "prologue_03",
+      "choices": [],
+      "ending": "prologue_clear",
+      "meta": {
+        "effects": [
+          {"name": "fade_in", "duration": 0.5}
+        ]
+      }
+    }
+  ]
+}

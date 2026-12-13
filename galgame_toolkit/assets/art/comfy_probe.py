@@ -1,0 +1,543 @@
+"""ComfyUI 服务与工作流探测。
+
+只读取服务端节点信息和模型清单，不强制下载分割模型。真实抠图工作流提交时，
+本地后端优先使用 `LoadBackgroundRemovalModel` + `RemoveBackground`；不可用时，
+注册表降级到在线 API、人工蒙版或空后端。
+"""
+
+from __future__ import annotations
+
+import json
+import mimetypes
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+from urllib.error import URLError, HTTPError
+from urllib.parse import urljoin, urlencode
+from urllib.request import Request, urlopen
+
+REMOVAL_LOADER_NODE = "LoadBackgroundRemovalModel"
+REMOVE_NODE = "RemoveBackground"
+REMOTE_REMOVAL_NODES = {
+    "BriaRemoveImageBackground",
+    "RecraftRemoveBackgroundNode",
+}
+
+
+@dataclass(frozen=True)
+class ComfyUICapability:
+    """ComfyUI 当前可用的抠图能力。"""
+
+    reachable: bool
+    version: str | None = None
+    local_removal_models: list[str] = field(default_factory=list)
+    local_removal_node: bool = False
+    remote_removal_nodes: list[str] = field(default_factory=list)
+    endpoint: str = "http://127.0.0.1:8188"
+    warnings: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "reachable": self.reachable,
+            "version": self.version,
+            "endpoint": self.endpoint,
+            "local_removal_models": self.local_removal_models,
+            "local_removal_node": self.local_removal_node,
+            "remote_removal_nodes": self.remote_removal_nodes,
+            "warnings": self.warnings,
+        }
+
+
+class ComfyUIProbe:
+    """探测本机 ComfyUI 的版本、本地分割模型和可用节点。"""
+
+    def __init__(self, base_url: str = "http://127.0.0.1:8188", timeout: float = 5.0) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.timeout = timeout
+
+    def _get_json(self, path: str) -> Any:
+        url = urljoin(self.base_url + "/", path)
+        with urlopen(url, timeout=self.timeout) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+    def _post_json(self, path: str, payload: dict[str, Any]) -> Any:
+        url = urljoin(self.base_url + "/", path)
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        request = Request(url, data=body, headers={"Content-Type": "application/json"})
+        with urlopen(request, timeout=self.timeout) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+    def ping(self) -> bool:
+        try:
+            self._get_json("system_stats")
+            return True
+        except (URLError, OSError, TimeoutError, ValueError):
+            return False
+
+    def probe(self) -> ComfyUICapability:
+        if not self.ping():
+            return ComfyUICapability(
+                reachable=False,
+                endpoint=self.base_url,
+                warnings=["ComfyUI 服务未响应"],
+            )
+
+        warnings: list[str] = []
+        version = None
+        local_models: list[str] = []
+        local_node = False
+        remote_nodes: list[str] = []
+
+        try:
+            system = self._get_json("system_stats")
+            version = system.get("system", {}).get("comfyui_version")
+        except (URLError, OSError, TimeoutError, ValueError) as exc:
+            warnings.append(f"读取版本失败：{exc}")
+
+        try:
+            object_info = self._get_json("object_info")
+            nodes = set(object_info.keys())
+            local_node = REMOVAL_LOADER_NODE in nodes and REMOVE_NODE in nodes
+            remote_nodes = sorted(nodes & REMOTE_REMOVAL_NODES)
+            loader = object_info.get(REMOVAL_LOADER_NODE)
+            if loader:
+                combo = loader.get("input", {}).get("required", {}).get("bg_removal_name")
+                if isinstance(combo, list) and len(combo) >= 2:
+                    options = combo[1].get("options", [])
+                    local_models = [str(item) for item in options if item]
+        except (URLError, OSError, TimeoutError, ValueError) as exc:
+            warnings.append(f"读取节点清单失败：{exc}")
+
+        if local_node and not local_models:
+            warnings.append("本地背景移除节点存在，但 models/background_removal 目录暂无模型")
+
+        return ComfyUICapability(
+            reachable=True,
+            version=version,
+            local_removal_models=local_models,
+            local_removal_node=local_node,
+            remote_removal_nodes=remote_nodes,
+            endpoint=self.base_url,
+            warnings=warnings,
+        )
+
+    def validate_workflow(self, workflow: dict[str, Any]) -> list[str]:
+        """检查提交给 ComfyUI 的 API 工作流是否包含必要节点。"""
+
+        errors: list[str] = []
+        if not isinstance(workflow, dict):
+            return ["工作流必须是节点字典"]
+
+        node_classes = {node.get("class_type") for node in workflow.values() if isinstance(node, dict)}
+        if REMOVE_NODE not in node_classes:
+            errors.append(f"缺少 `{REMOVE_NODE}` 节点")
+        if REMOVAL_LOADER_NODE not in node_classes and not (node_classes & REMOTE_REMOVAL_NODES):
+            errors.append("缺少本地模型加载节点或远程背景移除节点")
+        return errors
+
+    def upload_image(self, image_path: str | Path) -> dict[str, Any]:
+        """上传图片到 ComfyUI input 目录，返回服务端文件名。"""
+
+        source = Path(image_path)
+        if not source.exists():
+            raise FileNotFoundError(f"输入图片不存在：{source}")
+
+        boundary = f"----galgame-toolkit-{uuid.uuid4().hex}"
+        filename = source.name
+        mime = mimetypes.guess_type(source.name)[0] or "image/png"
+        image_bytes = source.read_bytes()
+
+        body = b"".join(
+            [
+                f"--{boundary}\r\n".encode(),
+                f'Content-Disposition: form-data; name="image"; filename="{filename}"\r\n'.encode(),
+                f"Content-Type: {mime}\r\n\r\n".encode(),
+                image_bytes,
+                b"\r\n",
+                f"--{boundary}--\r\n".encode(),
+            ]
+        )
+
+        url = urljoin(self.base_url + "/", "upload/image")
+        request = Request(url, data=body, headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+        with urlopen(request, timeout=self.timeout) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        return {"filename": payload.get("name"), "subfolder": payload.get("subfolder", ""), "type": payload.get("type", "input")}
+
+    def build_removal_workflow(self, uploaded: dict[str, str], model_name: str) -> dict[str, Any]:
+        """构造本地 BiRefNet/背景移除 API 工作流。
+
+        `RemoveBackground` 输出 MASK，这里接 `MaskToImage` 保存白色前景蒙版；
+        透明前景合成由本地 Pillow/rembg 后端或后续 Inpaint 流程负责。
+        """
+
+        return {
+            "1": {
+                "class_type": REMOVAL_LOADER_NODE,
+                "inputs": {"bg_removal_name": model_name},
+            },
+            "2": {
+                "class_type": "LoadImage",
+                "inputs": {"image": uploaded["filename"], "subfolder": uploaded.get("subfolder", ""), "type": uploaded.get("type", "input")},
+            },
+            "3": {
+                "class_type": REMOVE_NODE,
+                "inputs": {"bg_removal_model": ["1", 0], "image": ["2", 0]},
+            },
+            "5": {
+                "class_type": "MaskToImage",
+                "inputs": {"mask": ["3", 0]},
+            },
+            "4": {
+                "class_type": "SaveImage",
+                "inputs": {"images": ["5", 0], "filename_prefix": "galgame_mask"},
+            },
+        }
+
+    def queue_prompt(self, workflow: dict[str, Any]) -> dict[str, Any]:
+        """提交 API 工作流到 ComfyUI 队列。"""
+
+        return self._post_json("prompt", {"prompt": workflow})
+
+    def fetch_history(self, prompt_id: str) -> dict[str, Any]:
+        """读取指定 prompt 的历史结果。"""
+
+        return self._get_json(f"history/{prompt_id}")
+
+    def build_txt2img_workflow(self, request: dict[str, Any]) -> dict[str, Any]:
+        """构造标准文生图 API 工作流，按请求字段可选接入 LoRA / ControlNet / Upscale。
+
+        基础节点：CheckpointLoaderSimple → CLIPTextEncode(正/负) → EmptyLatentImage
+        → KSampler → VAEDecode → SaveImage。
+        可选节点：LoraLoader 插在 checkpoint 与文本编码之间；ControlNetApplyAdvanced
+        接正/负条件与控制参考图；ImageUpscaleWithModel 接解码结果。
+        checkpoint/LoRA/ControlNet/放大模型未指定时，对应节点留空或不接入，
+        工作流结构仍可被 `validate_txt2img_workflow` 校验。
+        """
+
+        checkpoint = request.get("checkpoint") or ""
+        lora_name = request.get("lora") or ""
+        use_lora = bool(lora_name)
+        use_controlnet = bool(request.get("controlnet_name") and request.get("controlnet_image_uploaded"))
+        use_upscale = bool(request.get("upscale_model"))
+
+        clip_source = "8" if use_lora else "1"
+        model_source = "8" if use_lora else "1"
+
+        workflow: dict[str, Any] = {
+            "1": {
+                "class_type": "CheckpointLoaderSimple",
+                "inputs": {"ckpt_name": checkpoint},
+            },
+            "2": {
+                "class_type": "CLIPTextEncode",
+                "inputs": {"clip": [clip_source, 1], "text": request.get("prompt", "")},
+            },
+            "3": {
+                "class_type": "CLIPTextEncode",
+                "inputs": {"clip": [clip_source, 1], "text": request.get("negative_prompt", "")},
+            },
+            "4": {
+                "class_type": "EmptyLatentImage",
+                "inputs": {
+                    "width": int(request.get("width", 1024)),
+                    "height": int(request.get("height", 1536)),
+                    "batch_size": 1,
+                },
+            },
+        }
+
+        if use_lora:
+            workflow["8"] = {
+                "class_type": "LoraLoader",
+                "inputs": {
+                    "model": ["1", 0],
+                    "clip": ["1", 1],
+                    "lora_name": lora_name,
+                    "strength_model": float(request.get("lora_strength_model", 1.0)),
+                    "strength_clip": float(request.get("lora_strength_clip", 1.0)),
+                },
+            }
+
+        positive_source = "2"
+        negative_source = "3"
+        if use_controlnet:
+            controlnet_image = request.get("controlnet_image_uploaded") or {}
+            workflow["9"] = {
+                "class_type": "LoadControlNetModel",
+                "inputs": {"controlnet_name": request.get("controlnet_name")},
+            }
+            workflow["11"] = {
+                "class_type": "LoadImage",
+                "inputs": {
+                    "image": controlnet_image.get("filename", ""),
+                    "subfolder": controlnet_image.get("subfolder", ""),
+                    "type": controlnet_image.get("type", "input"),
+                },
+            }
+            workflow["10"] = {
+                "class_type": "ControlNetApplyAdvanced",
+                "inputs": {
+                    "positive": ["2", 0],
+                    "negative": ["3", 0],
+                    "control_net": ["9", 0],
+                    "image": ["11", 0],
+                    "strength": float(request.get("controlnet_strength", 1.0)),
+                    "start_percent": 0.0,
+                    "end_percent": 1.0,
+                    "control_mode": request.get("controlnet_mode", "balanced"),
+                },
+            }
+            positive_source = "10"
+            negative_source = "10"
+
+        workflow["5"] = {
+            "class_type": "KSampler",
+            "inputs": {
+                "model": [model_source, 0],
+                "positive": [positive_source, 0],
+                "negative": [negative_source, 1],
+                "latent_image": ["4", 0],
+                "seed": int(request.get("seed", 0) or 0),
+                "steps": int(request.get("steps", 25)),
+                "cfg": float(request.get("cfg", 7.0)),
+                "sampler_name": request.get("sampler", "euler"),
+                "scheduler": request.get("scheduler", "normal"),
+                "denoise": 1.0,
+            },
+        }
+        workflow["6"] = {
+            "class_type": "VAEDecode",
+            "inputs": {"samples": ["5", 0], "vae": ["1", 2]},
+        }
+
+        image_output = "6"
+        if use_upscale:
+            workflow["12"] = {
+                "class_type": "UpscaleModelLoader",
+                "inputs": {"model_name": request.get("upscale_model")},
+            }
+            workflow["13"] = {
+                "class_type": "ImageUpscaleWithModel",
+                "inputs": {
+                    "upscale_model": ["12", 0],
+                    "image": ["6", 0],
+                    "upscale_by": float(request.get("upscale_scale", 2.0)),
+                },
+            }
+            image_output = "13"
+
+        workflow["7"] = {
+            "class_type": "SaveImage",
+            "inputs": {"images": [image_output, 0], "filename_prefix": request.get("prefix", "galgame")},
+        }
+        return workflow
+
+    def validate_txt2img_workflow(self, workflow: dict[str, Any]) -> list[str]:
+        """校验文生图工作流是否包含采样、加载与编码节点。"""
+
+        errors: list[str] = []
+        if not isinstance(workflow, dict):
+            return ["工作流必须是节点字典"]
+        node_classes = {node.get("class_type") for node in workflow.values() if isinstance(node, dict)}
+        for required in {"CheckpointLoaderSimple", "CLIPTextEncode", "KSampler", "VAEDecode", "SaveImage"}:
+            if required not in node_classes:
+                errors.append(f"缺少 `{required}` 节点")
+        return errors
+
+    def build_img2img_workflow(
+        self,
+        request: dict[str, Any],
+        uploaded: dict[str, str],
+        uploaded_mask: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        """构造图生图 API 工作流，按请求字段可选接入 Inpaint 蒙版 / LoRA / ControlNet / Upscale。
+
+        参考图先经 `upload_image` 上传到 input 目录，这里只引用服务端文件名。
+        提供 `mask_image` 时改用 `VAEEncodeForInpaint` 接蒙版做局部重绘；否则用
+        `VAEEncode` 编码整张参考图。ControlNet 控制图、放大模型同样按字段条件接入。
+        """
+
+        checkpoint = request.get("checkpoint") or ""
+        denoise = max(0.0, min(1.0, float(request.get("image_strength", 0.7))))
+        lora_name = request.get("lora") or ""
+        use_lora = bool(lora_name)
+        use_controlnet = bool(request.get("controlnet_name") and request.get("controlnet_image_uploaded"))
+        use_upscale = bool(request.get("upscale_model"))
+        use_inpaint = bool(uploaded_mask)
+
+        clip_source = "8" if use_lora else "1"
+        model_source = "8" if use_lora else "1"
+
+        workflow: dict[str, Any] = {
+            "1": {
+                "class_type": "CheckpointLoaderSimple",
+                "inputs": {"ckpt_name": checkpoint},
+            },
+            "2": {
+                "class_type": "CLIPTextEncode",
+                "inputs": {"clip": [clip_source, 1], "text": request.get("prompt", "")},
+            },
+            "3": {
+                "class_type": "CLIPTextEncode",
+                "inputs": {"clip": [clip_source, 1], "text": request.get("negative_prompt", "")},
+            },
+            "4": {
+                "class_type": "LoadImage",
+                "inputs": {
+                    "image": uploaded["filename"],
+                    "subfolder": uploaded.get("subfolder", ""),
+                    "type": uploaded.get("type", "input"),
+                },
+            },
+        }
+
+        if use_lora:
+            workflow["8"] = {
+                "class_type": "LoraLoader",
+                "inputs": {
+                    "model": ["1", 0],
+                    "clip": ["1", 1],
+                    "lora_name": lora_name,
+                    "strength_model": float(request.get("lora_strength_model", 1.0)),
+                    "strength_clip": float(request.get("lora_strength_clip", 1.0)),
+                },
+            }
+
+        if use_inpaint:
+            workflow["14"] = {
+                "class_type": "LoadImage",
+                "inputs": {
+                    "image": uploaded_mask["filename"],
+                    "subfolder": uploaded_mask.get("subfolder", ""),
+                    "type": uploaded_mask.get("type", "input"),
+                },
+            }
+            workflow["5"] = {
+                "class_type": "VAEEncodeForInpaint",
+                "inputs": {
+                    "pixels": ["4", 0],
+                    "mask": ["14", 1],
+                    "vae": ["1", 2],
+                    "grow_mask_by": int(request.get("inpaint_grow_mask", 4)),
+                },
+            }
+        else:
+            workflow["5"] = {
+                "class_type": "VAEEncode",
+                "inputs": {"pixels": ["4", 0], "vae": ["1", 2]},
+            }
+
+        positive_source = "2"
+        negative_source = "3"
+        if use_controlnet:
+            controlnet_image = request.get("controlnet_image_uploaded") or {}
+            workflow["9"] = {
+                "class_type": "LoadControlNetModel",
+                "inputs": {"controlnet_name": request.get("controlnet_name")},
+            }
+            workflow["11"] = {
+                "class_type": "LoadImage",
+                "inputs": {
+                    "image": controlnet_image.get("filename", ""),
+                    "subfolder": controlnet_image.get("subfolder", ""),
+                    "type": controlnet_image.get("type", "input"),
+                },
+            }
+            workflow["10"] = {
+                "class_type": "ControlNetApplyAdvanced",
+                "inputs": {
+                    "positive": ["2", 0],
+                    "negative": ["3", 0],
+                    "control_net": ["9", 0],
+                    "image": ["11", 0],
+                    "strength": float(request.get("controlnet_strength", 1.0)),
+                    "start_percent": 0.0,
+                    "end_percent": 1.0,
+                    "control_mode": request.get("controlnet_mode", "balanced"),
+                },
+            }
+            positive_source = "10"
+            negative_source = "10"
+
+        workflow["6"] = {
+            "class_type": "KSampler",
+            "inputs": {
+                "model": [model_source, 0],
+                "positive": [positive_source, 0],
+                "negative": [negative_source, 1],
+                "latent_image": ["5", 0],
+                "seed": int(request.get("seed", 0) or 0),
+                "steps": int(request.get("steps", 25)),
+                "cfg": float(request.get("cfg", 7.0)),
+                "sampler_name": request.get("sampler", "euler"),
+                "scheduler": request.get("scheduler", "normal"),
+                "denoise": denoise,
+            },
+        }
+        workflow["7"] = {
+            "class_type": "VAEDecode",
+            "inputs": {"samples": ["6", 0], "vae": ["1", 2]},
+        }
+
+        image_output = "7"
+        if use_upscale:
+            workflow["12"] = {
+                "class_type": "UpscaleModelLoader",
+                "inputs": {"model_name": request.get("upscale_model")},
+            }
+            workflow["13"] = {
+                "class_type": "ImageUpscaleWithModel",
+                "inputs": {
+                    "upscale_model": ["12", 0],
+                    "image": ["7", 0],
+                    "upscale_by": float(request.get("upscale_scale", 2.0)),
+                },
+            }
+            image_output = "13"
+
+        workflow["15"] = {
+            "class_type": "SaveImage",
+            "inputs": {"images": [image_output, 0], "filename_prefix": request.get("prefix", "galgame_i2i")},
+        }
+        return workflow
+
+    def validate_img2img_workflow(self, workflow: dict[str, Any]) -> list[str]:
+        """校验图生图工作流是否包含参考图加载、编码与采样节点。
+
+        编码节点允许 `VAEEncode`（整图编码）或 `VAEEncodeForInpaint`（局部重绘蒙版）。
+        """
+
+        errors: list[str] = []
+        if not isinstance(workflow, dict):
+            return ["工作流必须是节点字典"]
+        node_classes = {node.get("class_type") for node in workflow.values() if isinstance(node, dict)}
+        for required in {"LoadImage", "KSampler", "VAEDecode", "SaveImage"}:
+            if required not in node_classes:
+                errors.append(f"缺少 `{required}` 节点")
+        if not ({"VAEEncode", "VAEEncodeForInpaint"} & node_classes):
+            errors.append("缺少 `VAEEncode` 或 `VAEEncodeForInpaint` 编码节点")
+        return errors
+
+    def download_output(self, history_entry: dict[str, Any], output_dir: str | Path) -> dict[str, Path]:
+        """从历史记录下载输出图片到本地目录。"""
+
+        outputs = history_entry.get("outputs", {})
+        target_dir = Path(output_dir)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        saved: dict[str, Path] = {}
+
+        for node_id, output in outputs.items():
+            for image in output.get("images", []):
+                filename = image["filename"]
+                subfolder = image.get("subfolder", "")
+                image_type = image.get("type", "output")
+                query = urlencode({"filename": filename, "subfolder": subfolder, "type": image_type})
+                url = urljoin(self.base_url + "/", f"view?{query}")
+                with urlopen(url, timeout=self.timeout) as response:
+                    data = response.read()
+                local_path = target_dir / filename
+                local_path.write_bytes(data)
+                saved[f"node_{node_id}"] = local_path
+        return saved

@@ -1,0 +1,2620 @@
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+# 可选图像依赖：numpy / Pillow。缺失时相关图像提取用例跳过，而不是中断整条套件。
+_HAVE_NUMPY = importlib.util.find_spec("numpy") is not None
+_HAVE_PIL = importlib.util.find_spec("PIL") is not None
+_HAVE_IMAGE = _HAVE_NUMPY and _HAVE_PIL
+SKIPPED: list[str] = []
+
+
+def skip_if_missing_image(test_name: str) -> bool:
+    """图像可选依赖缺失时记录跳过，返回 True 表示用例应跳过。"""
+
+    if not _HAVE_IMAGE:
+        SKIPPED.append(test_name)
+        return True
+    return False
+
+from galgame_toolkit import (
+    GalGameEngine,
+    GameConfig,
+    HistoryViewer,
+    SettingsState,
+    StoryScript,
+    VariableDefinition,
+    VariableDictionary,
+    ScriptAnalyzer,
+    ScriptValidator,
+)
+from galgame_toolkit.assets import (
+    ArtPipeline,
+    AudioManager,
+    BackgroundArtSpec,
+    BorderCleaningRule,
+    BorderPolicy,
+    ComfyUICapability,
+    ComfyUIProbe,
+    MattingBackendRegistry,
+    NullMattingBackend,
+    CharacterArtSpec,
+    ComfyUIBackend,
+    ResourceBundle,
+    RembgBackend,
+    LargeModelMattingBackend,
+    list_vision_adapters,
+    get_vision_adapter,
+    CropFrame,
+    load_manifest,
+    write_placeholder,
+)
+from galgame_toolkit.common.errors import ConditionError, NodeNotFoundError, ScriptFormatError
+from galgame_toolkit.core.expression import evaluate_condition, evaluate_expression, render_text
+from galgame_toolkit.core.rollback import RollbackManager
+from galgame_toolkit.core.typewriter import TypewriterController
+from galgame_toolkit.assets.resolver import ResourceResolver
+from galgame_toolkit.events import EventRule, EventRuleEngine, RuleReferenceValidator
+from galgame_toolkit.script_tools import (
+    SaveIndex,
+    SaveSlot,
+    ScriptOverviewBuilder,
+    ScriptResourceCollector,
+    ResourceConsistencyChecker,
+    VariableUsageAnalyzer,
+    ConditionAnalyzer,
+)
+from galgame_toolkit.story_builder import NovelAdapter, NovelParser, OutlineBuilder, PlaceholderStoryAdapter, QuizQuestion
+from galgame_toolkit.toolbox import (
+    adapt_novel,
+    analyze_script,
+    extract_rig_project,
+    build_reference_rig_project,
+    get_render_backend,
+    get_tool,
+    load_resources,
+    load_script,
+    parse_novel_text,
+    probe_resources,
+    shared_pipeline,
+    tool_catalog,
+    validate_script,
+)
+from galgame_toolkit.render import (
+    AssetProbe,
+    BackendProfile,
+    CharacterBackendRegistry,
+    ImageEntry,
+    NullRenderer,
+    RenderCG,
+    RenderCharacter,
+    RenderDialogueBox,
+    RenderLoop,
+    Rig2DBackend,
+    SceneAdapter,
+    StaticSpriteBackend,
+    backend_selection_summary,
+    create_minimal_png,
+    get_backend_profile,
+    list_backend_profiles,
+)
+from galgame_toolkit.rig import (
+    LOOP_MOTIONS,
+    MOTION_DURATION,
+    SPRING_PRESETS,
+    BlinkController,
+    CharacterRig,
+    ExpressionPreset,
+    MotionClip,
+    MotionKeyframe,
+    MotionPlayer,
+    PartPose,
+    RigMesh,
+    RigPart,
+    RigProjectRepository,
+    RigRuntimeState,
+    RigSpringSet,
+    SkeletonEvaluator,
+    Spring1D,
+    breeze_spring_targets,
+    compute_anchors,
+    default_reference_layers,
+    expression_preset_ids,
+    expression_to_state,
+    extract_project,
+    manifest_to_rig,
+    motion_targets,
+    rig_to_manifest,
+    split_ahoge_pinched,
+    split_headdress_ears,
+)
+from galgame_toolkit.ui.input_event import InputEvent
+from galgame_toolkit.ui.choice_layout import ChoiceLayout
+from galgame_toolkit.ui.menu import MainMenu
+
+
+def build_script() -> StoryScript:
+    return StoryScript.from_dict([
+        {
+            "id": "start",
+            "speaker": "{{player_name}}",
+            "text": "早上好，{{player_name}}。",
+            "character": {"character_id": "luna", "position": "center", "expression": "smile"},
+            "choices": [
+                {"text": "打招呼", "next": "warm", "effects": {"affection": 2}},
+                {"text": "沉默", "next": "quiet"},
+            ],
+        },
+        {"id": "warm", "speaker": "露娜", "text": "你真开朗。", "character": {"character_id": "luna", "position": "center", "expression": "happy"}, "next": "end"},
+        {"id": "quiet", "speaker": "露娜", "text": "慢慢来就好。", "character": {"character_id": "luna", "position": "center", "expression": "gentle"}, "next": "end"},
+        {"id": "end", "speaker": "系统", "text": "序幕结束。", "ending": "prologue_clear"},
+    ])
+
+
+def assert_true(condition: bool, message: str) -> None:
+    if not condition:
+        raise AssertionError(message)
+
+
+def test_variable_condition_operators_and_groups() -> None:
+    variables = {"affection": 7, "name": "Luna", "clues": ["moon", "letter"], "route": ""}
+    flags = {"met"}
+
+    assert_true(evaluate_condition({"type": "variable", "key": "affection", "operator": "between", "value": [5, 10]}, variables, flags), "between 条件应命中")
+    assert_true(evaluate_condition({"type": "variable", "key": "name", "operator": "contains", "value": "Lu"}, variables, flags), "contains 条件应命中")
+    assert_true(evaluate_condition({"type": "variable", "key": "clues", "operator": "in", "value": "moon"}, variables, flags), "in 条件应命中")
+    assert_true(evaluate_condition({"type": "variable", "key": "affection", "operator": "is_number"}, variables, flags), "is_number 条件应命中")
+    assert_true(evaluate_condition({"type": "exists", "key": "name"}, variables, flags), "exists 条件应命中")
+    assert_true(evaluate_condition({"type": "empty", "key": "route"}, variables, flags), "empty 条件应命中")
+    assert_true(evaluate_condition({"type": "not_empty", "key": "name"}, variables, flags), "not_empty 条件应命中")
+
+    group = {
+        "type": "group",
+        "logic": "and",
+        "conditions": [
+            {"type": "flag", "flag": "met"},
+            {"type": "variable", "key": "affection", "operator": ">=", "value": 5},
+        ],
+    }
+    assert_true(evaluate_condition(group, variables, flags), "and 条件组应命中")
+
+    or_group = {
+        "type": "group",
+        "logic": "or",
+        "conditions": [
+            {"type": "flag", "flag": "missing"},
+            {"type": "variable", "key": "name", "operator": "==", "value": "Luna"},
+        ],
+    }
+    assert_true(evaluate_condition(or_group, variables, flags), "or 条件组应命中")
+
+    try:
+        evaluate_condition({"type": "variable", "key": "affection", "operator": "near", "value": 5}, variables, flags)
+    except ConditionError:
+        return
+    raise AssertionError("未知比较符应抛出 ConditionError")
+
+
+def test_variable_expression_supports_free_form_conditions() -> None:
+    variables = {"affection": 7, "name": "Luna", "clues": ["moon", "letter"], "route": "", "score": 8}
+    flags = {"met"}
+
+    assert_true(evaluate_expression("affection >= 5", variables, flags), "数值表达式应命中")
+    assert_true(evaluate_expression("name contains Lu", variables, flags), "字符串表达式应命中")
+    assert_true(evaluate_expression("clues in moon", variables, flags), "集合表达式应命中")
+    assert_true(evaluate_expression("affection between 5,10", variables, flags), "范围表达式应命中")
+    assert_true(evaluate_expression("met == true", variables, flags), "标签布尔表达式应命中")
+    assert_true(evaluate_expression("affection + 3 >= 10", variables, flags), "加法表达式应命中")
+    assert_true(evaluate_expression("score - 2 == 6", variables, flags), "减法表达式应命中")
+    assert_true(evaluate_expression("(affection >= 5 and name == Luna) or route == Luna", variables, flags), "括号混合表达式应命中")
+    assert_true(evaluate_expression("name matches '^Lu'", variables, flags), "正则表达式应命中")
+    assert_true(evaluate_expression("name eq_ignore_case luna", variables, flags), "忽略大小写比较应命中")
+    assert_true(evaluate_expression("clues intersects moon", variables, flags), "集合交集应命中")
+    assert_true(evaluate_expression("clues intersects_all moon,letter", variables, flags), "集合包含全部应命中")
+    assert_true(evaluate_expression("not route == Luna", variables, flags), "not 表达式应命中")
+
+    expression_condition = {
+        "type": "expression",
+        "expression": "affection >= 5 and name == Luna",
+    }
+    assert_true(evaluate_condition(expression_condition, variables, flags), "表达式条件应命中")
+
+    try:
+        evaluate_expression("affection == 5 and", variables, flags)
+    except ConditionError:
+        return
+    raise AssertionError("非法表达式应抛出 ConditionError")
+
+
+def test_variable_usage_report_distinguishes_read_write() -> None:
+    script = StoryScript.from_dict([
+        {
+            "id": "start",
+            "text": "你好，{{player_name}}",
+            "conditions": [{"type": "variable", "key": "affection", "operator": ">=", "value": 5}],
+            "effects": {"affection": 2, "unused_counter": 1},
+            "next": "end",
+        },
+        {"id": "end", "text": "结束", "ending": "clear"},
+    ])
+    report = VariableUsageAnalyzer().analyze(script)
+
+    assert_true("player_name" in report.unresolved_text, "文本变量应被标记为未初始化")
+    assert_true("affection" not in report.read_only, "条件和 effects 同节点出现时不应误判为未初始化")
+    assert_true("unused_counter" in report.write_only, "只写未读变量应进入 write_only")
+    assert_true("affection" not in report.type_conflicts, "同类型变量不应报类型冲突")
+    usage = report.variables["affection"]
+    assert_true(usage.read_in_conditions and usage.written_in_effects, "变量读写节点应被记录")
+
+
+def test_condition_report_detects_constant_and_semantic_rules() -> None:
+    script = StoryScript.from_dict([
+        {
+            "id": "start",
+            "conditions": [
+                {"type": "flag", "flag": "true"},
+                {"type": "variable", "key": "route_luna", "operator": "==", "value": "luna"},
+                {"type": "variable", "key": "affection", "operator": "between", "value": [10, 1]},
+            ],
+            "effects": {"route_luna": "luna", "affection": 2},
+            "next": "end",
+        },
+        {"id": "end", "text": "结束", "ending": "clear"},
+    ])
+    report = ConditionAnalyzer().analyze(script)
+    assert_true(any("flag:true" in item for item in report.constant_true), "恒真标签应被标记")
+    assert_true(any("affection" in item for item in report.impossible_comparisons), "不可能范围应被标记")
+    assert_true(any(item["category"] == "route" for item in report.semantic_conditions), "路线条件应被归类")
+    assert_true("affection" not in report.warnings, "已初始化变量不应报未初始化")
+
+
+def test_variable_report_detects_type_conflicts() -> None:
+    script = StoryScript.from_dict([
+        {"id": "start", "next": "end", "effects": {"mode": 1}},
+        {"id": "middle", "next": "end", "effects": {"mode": "auto"}},
+        {"id": "end", "text": "结束", "ending": "clear"},
+    ])
+    report = VariableUsageAnalyzer().analyze(script)
+    assert_true("mode" in report.type_conflicts, "同一变量混用 int/string 应被标记")
+
+
+def test_script_initial_state_seeded_into_engine() -> None:
+    script = StoryScript.from_dict({
+        "initial_variables": {"affection": 3, "player_name": "主角"},
+        "initial_flags": ["prologue_started"],
+        "nodes": [
+            {"id": "start", "speaker": "{{player_name}}", "text": "早上好，{{player_name}}。", "next": "end"},
+            {"id": "end", "text": "结束", "ending": "clear"},
+        ],
+    })
+    engine = GalGameEngine(script)
+    frame = engine.start("start")
+    assert_true(engine.state.get_var("affection") == 3, "初始变量应被写入运行状态")
+    assert_true(engine.state.has_flag("prologue_started"), "初始标签应被写入标签集合")
+    assert_true(frame.speaker == "主角", "初始变量应参与文本插值")
+
+
+def test_choice_conditions_hide_unavailable_branches() -> None:
+    script = StoryScript.from_dict([
+        {
+            "id": "start",
+            "text": "选择",
+            "choices": [
+                {"text": "普通选项", "next": "plain"},
+                {
+                    "text": "隐藏选项",
+                    "next": "secret",
+                    "conditions": [{"type": "flag", "flag": "has_notes"}],
+                },
+            ],
+        },
+        {"id": "plain", "text": "普通路线", "next": "end"},
+        {"id": "secret", "text": "隐藏路线", "next": "end"},
+        {"id": "end", "text": "结束", "ending": "clear"},
+    ])
+    engine = GalGameEngine(script)
+    frame = engine.start("start")
+    assert_true(len(frame.choices) == 1, "条件不满足的选项应被隐藏")
+    engine.state.add_flag("has_notes")
+    visible = engine._visible_choices(engine.current_node)
+    assert_true(len(visible) == 2, "条件满足后选项应恢复可见")
+
+
+def test_node_condition_fallback_node_is_used() -> None:
+    script = StoryScript.from_dict([
+        {
+            "id": "locked",
+            "text": "锁定节点",
+            "conditions": [{"type": "flag", "flag": "unlocked"}],
+            "next_fallback": "fallback",
+        },
+        {"id": "fallback", "text": "回退到这里", "next": "end"},
+        {"id": "end", "text": "结束", "ending": "clear"},
+    ])
+    engine = GalGameEngine(script)
+    frame = engine.start("locked")
+    assert_true(frame.node_id == "fallback", "条件不满足时应进入回退节点")
+
+
+def test_constant_expression_condition_detected() -> None:
+    script = StoryScript.from_dict([
+        {
+            "id": "start",
+            "conditions": [
+                {"type": "expression", "expression": "true"},
+                {"type": "expression", "expression": "false"},
+            ],
+            "next": "end",
+        },
+        {"id": "end", "text": "结束", "ending": "clear"},
+    ])
+    report = ConditionAnalyzer().analyze(script)
+    assert_true(any("expression:true" in item for item in report.constant_true), "恒真表达式应被标记")
+    assert_true(any("expression:false" in item for item in report.constant_false), "恒假表达式应被标记")
+
+
+def test_validator_reports_fallback_and_choice_condition() -> None:
+    script = StoryScript.from_dict([
+        {
+            "id": "start",
+            "choices": [
+                {"text": "去 end", "next": "end", "conditions": [{"type": "flag", "flag": "tag"}]},
+            ],
+            "next_fallback": "missing_node",
+        },
+        {"id": "end", "text": "结束", "ending": "clear"},
+    ])
+    report = ScriptValidator().validate(script)
+    assert_true(any("missing_node" in item for item in report.errors), "回退节点缺失应报错")
+    assert_true(report.ok is False, "存在缺失引用时校验不应通过")
+
+
+def test_validator() -> None:
+    report = ScriptValidator().validate(build_script())
+    assert_true(report.ok, "脚本校验应通过")
+    assert_true(report.errors == [], f"校验错误: {report.errors}")
+
+
+def test_empty_script_rejected_by_validator() -> None:
+    script = StoryScript.from_dict({"nodes": []})
+    report = ScriptValidator().validate(script)
+    assert_true(not report.ok, "空脚本校验应不通过")
+    assert_true(any("没有任何节点" in e for e in report.errors), "应报告空节点错误")
+
+
+def test_script_rejects_unknown_and_missing_field() -> None:
+    try:
+        StoryScript.from_dict([{"text": "缺少 id"}])
+    except ScriptFormatError:
+        pass
+    else:
+        raise AssertionError("缺少 id 应抛 ScriptFormatError")
+
+    try:
+        StoryScript.from_dict([{"id": "x", "bogus_field": 1}])
+    except ScriptFormatError:
+        pass
+    else:
+        raise AssertionError("未知字段应抛 ScriptFormatError")
+
+
+def test_script_rejects_wrong_field_type() -> None:
+    try:
+        StoryScript.from_dict([{"id": "x", "conditions": "not-a-list"}])
+    except ScriptFormatError:
+        return
+    raise AssertionError("conditions 类型错误应抛 ScriptFormatError")
+
+
+def test_validator_detects_cycle() -> None:
+    script = StoryScript.from_dict([
+        {"id": "a", "text": "A", "next": "b"},
+        {"id": "b", "text": "B", "next": "a"},
+    ])
+    report = ScriptValidator().validate(script)
+    assert_true(any("循环跳转" in w for w in report.warnings), "应报告循环跳转警告")
+
+
+def test_catalog_cli_map_has_no_conflict() -> None:
+    from collections import Counter
+
+    entries = tool_catalog()["tools"]
+    commands: list[str] = []
+    for entry in entries:
+        if entry["cli_command"]:
+            commands.extend(cmd.strip() for cmd in entry["cli_command"].split("|"))
+    duplicates = [cmd for cmd, count in Counter(commands).items() if count > 1]
+    assert_true(duplicates == [], f"CLI 命令存在重复映射: {duplicates}")
+
+    cli_map = tool_catalog()["cli_map"]
+    assert_true(cli_map["validate"] == "story.validate", "validate 应映射到校验工具")
+    assert_true(cli_map["analyze"] == "story.analyze", "analyze 应映射到分析工具")
+    assert_true(cli_map["overview"] == "story.overview", "overview 应映射到概览工具")
+    assert_true(cli_map["resources"] == "story.collect_resources", "resources 不应被 CG 条目覆盖")
+    assert_true(cli_map["describe"] == "assets.describe", "describe 不应被资源包条目覆盖")
+    assert_true(cli_map["specs"] == "assets.art_specs", "specs 应映射到美术规格工具")
+    assert_true(cli_map["probe"] == "assets.probe", "probe 不应被资源包条目覆盖")
+
+
+def test_analyzer() -> None:
+    analysis = ScriptAnalyzer().analyze(build_script(), start_node="start")
+    assert_true(analysis.total_nodes == 4, "节点总数应为 4")
+    assert_true(analysis.end_nodes == ["end"], "结局节点应为 end")
+    assert_true(analysis.unreachable_nodes == [], "不应存在不可达节点")
+
+
+def test_text_interpolation() -> None:
+    text = render_text("你好，{{name}}", {"name": "露娜"})
+    assert_true(text == "你好，露娜", f"文本插值错误: {text}")
+
+
+def test_engine_choice_and_render() -> None:
+    engine = GalGameEngine(build_script(), config=GameConfig())
+    engine.state.set_var("player_name", "主角")
+    frame = engine.start("start")
+    assert_true(frame.speaker == "主角", "说话人应完成插值")
+    assert_true("主角" in frame.text, "台词应完成插值")
+    frame = engine.choose(0)
+    assert_true(frame.node_id == "warm", "应进入 warm 节点")
+    assert_true(engine.state.get_var("affection") == 2, "好感度应为 2")
+
+
+def test_missing_node() -> None:
+    engine = GalGameEngine(build_script())
+    try:
+        engine.start("not_exists")
+    except NodeNotFoundError:
+        return
+    raise AssertionError("缺失节点应抛出 NodeNotFoundError")
+
+
+def test_save_index() -> None:
+    with tempfile.TemporaryDirectory() as directory:
+        index = SaveIndex()
+        index.add_slot(SaveSlot(slot_id="auto", file_path="auto.json", node_id="start"))
+        path = Path(directory) / "index.json"
+        index.save(path)
+        restored = SaveIndex.load(path)
+        assert_true(restored.get_slot("auto").node_id == "start", "存档索引应可还原")
+
+
+def test_engine_save_load() -> None:
+    with tempfile.TemporaryDirectory() as directory:
+        engine = GalGameEngine(build_script())
+        engine.state.set_var("player_name", "主角")
+        engine.start("start")
+        engine.choose(0)
+        save_path = Path(directory) / "progress.json"
+        engine.save(save_path)
+
+        restored = GalGameEngine(build_script())
+        restored.load(save_path)
+        assert_true(restored.state.current_node == "warm", "读档后应回到 warm 节点")
+        assert_true(restored.state.get_var("affection") == 2, "读档后好感度应为 2")
+
+        scene = SceneAdapter().build_scene(restored)
+        assert_true(scene.characters[0].character_id == "luna", "读档后场景应恢复当前角色")
+        assert_true(scene.dialogue_box.background_path is None, "读档后对话框路径应来自设置")
+        assert_true(restored.typewriter.state.text == "你真开朗。", "读档后打字机应恢复当前台词")
+
+
+def test_rollback_manager() -> None:
+    engine = GalGameEngine(build_script())
+    engine.start("start")
+    engine.choose(0)
+    frame = engine.rollback_one()
+    assert_true(frame.node_id == "start", "回滚后应回到上一个节点 start")
+    assert_true(engine.state.current_node == "start", "回滚后当前节点应恢复")
+
+
+def test_history_viewer() -> None:
+    engine = GalGameEngine(build_script())
+    engine.start("start")
+    records = engine.history.search("早上好")
+    assert_true(len(records) == 1, "应搜索到一条台词")
+
+
+def test_variable_dictionary() -> None:
+    dictionary = VariableDictionary([
+        VariableDefinition(key="affection", type="int", default=0),
+    ])
+    engine = GalGameEngine(build_script())
+    dictionary.apply_defaults(engine.state)
+    assert_true(engine.state.get_var("affection") == 0, "默认变量应写入")
+    errors = dictionary.validate(engine.state)
+    assert_true(errors == [], f"变量校验错误: {errors}")
+
+
+def test_audio_manager_tracks_tracks_and_volume() -> None:
+    audio = AudioManager(logger=lambda _: None)
+    audio.play_bgm("audio/school.mp3", volume=0.8)
+    audio.play_se("audio/click.wav", volume=0.6)
+    audio.play_voice("audio/luna_01.ogg", volume=0.9)
+
+    assert_true(audio.current_bgm == "audio/school.mp3", "应记录当前 BGM")
+    assert_true(audio.current_se == "audio/click.wav", "应记录当前 SE")
+    assert_true(audio.current_voice == "audio/luna_01.ogg", "应记录当前语音")
+    assert_true(audio.bgm_volume == 0.8, "应记录 BGM 音量")
+
+    audio.set_se_volume(1.5)
+    assert_true(audio.se_volume == 1.0, "音量应限制在 0~1")
+    description = audio.describe()
+    assert_true(description["voice_volume"] == 0.9, "音频描述应包含语音音量")
+
+
+def test_event_rule_engine() -> None:
+    rules = EventRuleEngine([
+        EventRule(
+            event_name="met_luna",
+            conditions=[{"type": "flag", "flag": "spoke_first"}],
+            target_node="warm",
+        )
+    ])
+    matched = rules.match("met_luna", {}, {"spoke_first"})
+    assert_true(len(matched) == 1, "应匹配一条事件规则")
+
+    report = RuleReferenceValidator().validate(rules.rules, build_script())
+    assert_true(report.missing_targets == [], "现有规则目标节点应存在")
+
+    broken_rule = EventRule(event_name="broken", conditions=[], target_node="missing_node")
+    broken_report = RuleReferenceValidator().validate([broken_rule], build_script())
+    assert_true("missing_node" in broken_report.missing_targets, "规则缺失目标节点应被报告")
+
+
+def test_manifest_load() -> None:
+    manifest_path = Path(__file__).parent.parent / "examples" / "manifest.json"
+    bundle = load_manifest(manifest_path)
+    assert_true(bundle.characters.has("luna"), "角色资源应注册")
+    assert_true(bundle.backgrounds.has("school_gate"), "背景资源应注册")
+    assert_true(bundle.audio.has("morning_bgm"), "音频资源应注册")
+
+
+def test_settings_round_trip() -> None:
+    settings = SettingsState(auto_play=True, bgm_volume=0.8)
+    restored = SettingsState.from_dict(settings.to_dict())
+    assert_true(restored.auto_play is True, "自动播放设置应还原")
+    assert_true(restored.bgm_volume == 0.8, "BGM 音量应还原")
+
+
+def test_art_spec_and_pipeline() -> None:
+    character = CharacterArtSpec(
+        character_id="luna",
+        name="露娜",
+        default_expression="smile",
+        default_outfit="school_uniform",
+        portraits=[],
+        body_range="full_body",
+    )
+    background = BackgroundArtSpec(
+        background_id="school_gate",
+        name="校门",
+        path="backgrounds/school_gate.png",
+    )
+    with tempfile.TemporaryDirectory() as directory:
+        pipeline = ArtPipeline(directory)
+        pipeline.ensure_directories()
+        report = pipeline.build_report([character], [background])
+        assert_true(len(report.missing_paths) > 0, "未接入素材时应报告缺失路径")
+        assert_true("luna" in report.border_reports, "应生成边框风险报告")
+        placeholder = write_placeholder(directory, "luna", "character", expression="smile")
+        assert_true(placeholder.exists(), "占位 SVG 应写入成功")
+
+
+def test_border_policy_preserves_body() -> None:
+    character = CharacterArtSpec(
+        character_id="luna",
+        name="露娜",
+        pose="sitting",
+        body_range="full_body",
+    )
+    report = BorderPolicy().evaluate(character)
+    assert_true("legs" in report.body_risk_regions, "坐姿全身角色应标记腿部风险")
+    assert_true(BorderPolicy().should_keep_body_margin(report), "存在身体风险时应保留边缘余量")
+    assert_true(report.recommended_action == "mask_and_inspect", "身体风险场景应建议蒙版复查")
+
+
+def test_novel_adapter_builds_runnable_script() -> None:
+    novel_text = """
+第一章 雨夜来客
+林晚站在旧书店门口，雨水顺着屋檐落下来。她听见身后有人轻轻敲门，回头时，一位撑黑伞的少年站在巷口。
+
+第二章 书页线索
+少年把一本泛黄的书递过来。林晚翻开书页，旧地图指向城市边缘的钟楼。
+"""
+    document = NovelParser().parse_text(novel_text, "雨夜旧书店")
+    outline = OutlineBuilder().build(document)
+    result = NovelAdapter().adapt(outline)
+
+    validator = ScriptValidator()
+    report = validator.validate(result.script)
+    assert_true(report.ok, f"改编脚本应通过校验: {report.errors}")
+    assert_true(len(result.script.nodes) >= 3, "改编脚本应包含章节节点和结局节点")
+    assert_true("ending" in result.script.nodes, "应生成结局节点")
+    assert_true(result.asset_manifest["characters"], "应生成角色素材清单")
+
+    engine = GalGameEngine(result.script)
+    frame = engine.start(outline.plot_points[0].point_id)
+    assert_true(frame.node_id == outline.plot_points[0].point_id, "应能启动改编脚本")
+    if frame.choices:
+        frame = engine.choose(0)
+    else:
+        frame = engine.next()
+    assert_true(frame.node_id in result.script.nodes, "后续节点应存在于改编脚本")
+
+
+def test_novel_adapter_emits_art_requests_and_quiz_structure() -> None:
+    novel_text = """
+第一章 雨夜来客
+林晚站在旧书店门口，听见身后有人敲门，一位撑黑伞的少年站在巷口。
+"""
+    document = NovelParser().parse_text(novel_text, "雨夜旧书店")
+    outline = OutlineBuilder().build(document)
+    result = NovelAdapter().adapt(outline)
+
+    assert_true(len(result.art_requests) >= 1, "应为每个剧情节点生成素材需求卡")
+    first_request = result.art_requests[0]
+    assert_true(first_request.characters, "素材需求卡应包含角色立绘需求")
+    assert_true(first_request.background, "素材需求卡应包含背景需求")
+    assert_true(len(result.quiz_questions) == 1, "应保留占位问答题结构")
+    quiz = result.quiz_questions[0]
+    assert_true(quiz.correct_option() is not None, "占位问答题应带正确选项")
+    assert_true(quiz.tags == ["placeholder"], "占位题目应标记为待扩写")
+
+    exported = NovelAdapter().adapt(outline).to_export()
+    assert_true("art_requests" in exported, "导出 JSON 应包含素材需求卡")
+    assert_true("quiz_questions" in exported, "导出 JSON 应包含问答题")
+
+
+def test_placeholder_story_adapter_keeps_interface() -> None:
+    novel_text = """
+第一章 来客
+林晚推开旧书店的门，看见少年站在书架旁。
+"""
+    document = NovelParser().parse_text(novel_text, "旧书店")
+    outline = OutlineBuilder().build(document)
+    payload = PlaceholderStoryAdapter().adapt(outline)
+
+    assert_true(payload["adapter"] == "placeholder", "占位适配器应标记自身类型")
+    assert_true(payload["nodes"] == [], "占位适配器不应伪造剧情节点")
+    assert_true(payload["outline"]["title"] == "旧书店", "占位适配器应保留大纲标题")
+
+
+def test_render_loop_collects_scene_without_window() -> None:
+    engine = GalGameEngine(build_script())
+    engine.jump("end")
+
+    renderer = NullRenderer()
+    loop = RenderLoop(engine, renderer)
+    scene = loop.render_current()
+
+    assert_true(scene.background.path is None, "初始背景应为空")
+    assert_true(len(scene.characters) == 0, "无角色立绘节点不应伪造角色")
+    assert_true(len(renderer.frames) == 1, "NullRenderer 应记录一帧场景")
+    assert_true(scene.audio["bgm"] is None, "未播放 BGM 时音频字段应为空")
+
+    engine.characters.show("luna", position="center", expression="neutral", outfit="default")
+    scene = loop.render_current()
+    assert_true(len(scene.characters) == 1, "应收集当前角色立绘")
+    assert_true(scene.characters[0].character_id == "luna", "角色 ID 应来自引擎")
+
+    scene_dict = scene.to_dict()
+    assert_true("characters" in scene_dict, "场景字典应包含角色列表")
+    assert_true("camera" in scene_dict, "场景字典应包含相机状态")
+
+
+def test_dialogue_box_scene_maps_settings_assets() -> None:
+    engine = GalGameEngine(build_script())
+    engine.settings.dialogue_box_path = "ui/dialogue_box.png"
+    engine.settings.dialogue_border_path = "ui/dialogue_border.png"
+    engine.settings.name_box_path = "ui/name_box.png"
+    engine.settings.choice_button_path = "ui/choice_button.png"
+    engine.settings.dialogue_overlay_color = "#111827"
+    engine.settings.dialogue_position = "bottom"
+
+    scene = SceneAdapter().build_scene(engine)
+    box = scene.dialogue_box
+    assert_true(isinstance(box, RenderDialogueBox), "场景应包含对话框素材模型")
+    assert_true(box.background_path == "ui/dialogue_box.png", "对话框背景路径应来自设置")
+    assert_true(box.border_path == "ui/dialogue_border.png", "对话框边框路径应来自设置")
+    assert_true(box.name_box_path == "ui/name_box.png", "名字框路径应来自设置")
+    assert_true(box.choice_button_path == "ui/choice_button.png", "选项按钮路径应来自设置")
+    assert_true(box.overlay_color == "#111827", "对话框遮罩色应来自设置")
+    assert_true(box.position == "bottom", "对话框位置应来自设置")
+    assert_true(box.visible, "对话框默认应可见")
+
+    exported = scene.to_dict()
+    assert_true("dialogue_box" in exported, "场景导出应包含对话框层")
+
+
+def test_input_event_dispatches_choice_and_advance() -> None:
+    engine = GalGameEngine(build_script())
+    engine.start("start")
+
+    layout = ChoiceLayout(width=1280, height=720)
+    buttons = layout.build(engine.current_node.choices)
+    event = InputEvent(kind="mouse_click", x=buttons[0].x + 10, y=buttons[0].y + 10)
+    frame = engine.handle_input(event)
+    assert_true(frame.node_id == "warm", "点击选项按钮应进入对应分支")
+
+    complete_event = InputEvent(kind="key_press", key="enter")
+    frame = engine.handle_input(complete_event)
+    assert_true(frame.text == "你真开朗。", "打字机完成后应显示完整台词")
+
+    frame = engine.handle_input(complete_event)
+    assert_true(frame.node_id == "end", "完整台词后按确认应进入下一节点")
+
+
+def test_render_loop_processes_event() -> None:
+    engine = GalGameEngine(build_script())
+    loop = RenderLoop(engine, NullRenderer())
+
+    engine.jump("end")
+    scene = loop.render_current()
+    assert_true(scene.characters == [], "无角色节点场景不应强行填充角色")
+
+    engine.jump("start")
+    scene = loop.render_current()
+    assert_true(scene.characters[0].character_id == "luna", "起始节点场景应包含角色")
+    buttons = ChoiceLayout().build(engine.current_node.choices)
+    event = InputEvent(kind="mouse_click", x=buttons[1].x + 10, y=buttons[1].y + 10)
+    scene = loop.process_event(event)
+    assert_true(scene.characters[0].character_id == "luna", "点击进入角色节点后场景应刷新角色")
+    assert_true(engine.current_node.id == "quiet", "渲染循环应把点击事件交给引擎")
+
+
+def test_keyboard_navigates_choices_and_confirms() -> None:
+    engine = GalGameEngine(build_script())
+    engine.start("start")
+
+    down = InputEvent(kind="key_press", key="down")
+    frame = engine.handle_input(down)
+    assert_true(frame.choices[1]["selected"] is True, "下移后第二项应高亮")
+    assert_true(frame.choices[0]["selected"] is False, "第一项不应高亮")
+
+    confirm = InputEvent(kind="key_press", key="enter")
+    frame = engine.handle_input(confirm)
+    assert_true(frame.node_id == "quiet", "确认高亮项应进入沉默分支")
+
+    engine2 = GalGameEngine(build_script())
+    engine2.start("start")
+    num = InputEvent(kind="key_press", key="2")
+    frame = engine2.handle_input(num)
+    assert_true(frame.node_id == "quiet", "数字键 2 应直选第二项")
+
+
+def test_blank_click_completes_text_then_holds() -> None:
+    engine = GalGameEngine(build_script())
+    engine.start("start")
+
+    blank = InputEvent(kind="mouse_click", x=10, y=10)
+    frame = engine.handle_input(blank)
+    assert_true(engine.typewriter.state.complete, "点空白应补全文本")
+
+    frame = engine.handle_input(blank)
+    assert_true(frame.node_id == "start", "有选项时点空白不应推进")
+
+
+def test_rollback_on_right_click_and_escape() -> None:
+    engine = GalGameEngine(build_script())
+    engine.start("start")
+    confirm = InputEvent(kind="key_press", key="enter")
+    engine.handle_input(confirm)  # 补全 start
+    engine.handle_input(confirm)  # 确认高亮 -> warm
+    assert_true(engine.current_node.id == "warm", "应进入 warm 分支")
+
+    right = InputEvent(kind="mouse_click", button=2)
+    frame = engine.handle_input(right)
+    assert_true(frame.node_id == "start", "右键应回退到 start")
+
+    engine.handle_input(confirm)
+    engine.handle_input(confirm)
+    escape = InputEvent(kind="key_press", key="escape")
+    frame = engine.handle_input(escape)
+    assert_true(frame.node_id == "start", "Esc 应回退到 start")
+
+
+def test_main_menu_dispatches_input_event() -> None:
+    menu = MainMenu()
+    down = InputEvent(kind="key_press", key="down")
+    result = menu.handle_event(down)
+    assert_true(result is None, "下移只改高亮不选中")
+    confirm = InputEvent(kind="key_press", key="enter")
+    result = menu.handle_event(confirm)
+    assert_true(result["id"] == "load", "确认应返回当前高亮项")
+
+    menu2 = MainMenu()
+    num = InputEvent(kind="key_press", key="1")
+    result = menu2.handle_event(num)
+    assert_true(result["id"] == "start", "数字键 1 应直选第一项")
+
+
+def test_script_resource_collector_lists_references() -> None:
+    report = ScriptResourceCollector().collect(build_script())
+    assert_true(report.characters[0]["character_id"] == "luna", "应收集角色引用")
+    assert_true("warm" not in report.backgrounds, "无背景节点不应伪造背景引用")
+    assert_true(report.audio == [], "无音频节点不应伪造音频引用")
+
+    script = load_script(Path(__file__).parent.parent / "examples" / "scripts" / "prologue.json")
+    report = ScriptResourceCollector().collect(script)
+    assert_true("school_gate" in report.backgrounds, "示例剧本应收集背景引用")
+    assert_true("memory_bridge" in report.cg, "示例剧本应收集 CG 引用")
+    assert_true("morning_bgm" in report.audio, "示例剧本应收集 BGM 引用")
+    assert_true(any(item["character_id"] == "luna" for item in report.characters), "示例剧本应收集角色引用")
+
+
+def test_engine_inserts_cg_layer_from_resources() -> None:
+    script = StoryScript.from_dict([
+        {
+            "id": "cg_start",
+            "speaker": "系统",
+            "text": "一张剧情 CG 覆盖在场景上。",
+            "background": "classroom",
+            "cg": "memory_bridge",
+            "cg_state": {"layer": "cg", "scale": 0.9, "visible": True},
+            "next": "cg_end",
+        },
+        {"id": "cg_end", "speaker": "系统", "text": "CG 节点结束。", "ending": "cg_end"},
+    ])
+    bundle = load_manifest(Path(__file__).parent.parent / "examples" / "manifest.json")
+    engine = GalGameEngine(script, resources=bundle)
+    frame = engine.start("cg_start")
+
+    assert_true(frame.cg == "memory_bridge", "帧应记录当前 CG ID")
+    assert_true(frame.cg_state is not None, "帧应记录 CG 状态")
+    assert_true(frame.cg_state["path"] == "cg/memory_bridge.png", "CG 状态应从资源包解析路径")
+    assert_true(frame.cg_state["scale"] == 0.9, "CG 状态应保留节点缩放")
+
+    scene = SceneAdapter().build_scene(engine)
+    assert_true(scene.cg is not None, "渲染场景应输出独立 CG 图层")
+    assert_true(scene.cg.cg_id == "memory_bridge", "场景 CG ID 应与节点一致")
+    assert_true(scene.cg.path == "cg/memory_bridge.png", "场景 CG 路径应来自资源包")
+
+    frame = engine.next()
+    assert_true(frame.cg is None, "无 CG 节点应清空当前 CG")
+    assert_true(SceneAdapter().build_scene(engine).cg is None, "无 CG 场景不应残留图层")
+
+
+def test_typewriter_serializes_and_restores_partial_text() -> None:
+    controller = TypewriterController(type_speed=0.04)
+    controller.show("雨夜旧书店")
+    controller.advance(2)
+    payload = controller.to_dict()
+
+    restored = TypewriterController.from_dict(payload)
+    assert_true(restored.state.text == "雨夜旧书店", "打字机文本应序列化还原")
+    assert_true(restored.state.index == 2, "打字机索引应序列化还原")
+    assert_true(restored.visible_text() == "雨夜", "部分显示文本应还原")
+    assert_true(restored.state.complete is False, "未打完时不应标记完成")
+
+    restored.complete()
+    assert_true(restored.state.complete, "补全后应标记完成")
+    assert_true(restored.visible_text() == "雨夜旧书店", "完整文本应还原")
+
+
+def test_resource_consistency_distinguishes_missing_unused_and_files() -> None:
+    script = StoryScript.from_dict([
+        {
+            "id": "start",
+            "speaker": "露娜",
+            "text": "场景与 CG 同时出现。",
+            "background": "school_gate",
+            "cg": "memory_bridge",
+            "character": {"character_id": "luna", "position": "center", "expression": "smile"},
+            "bgm": "morning_bgm",
+            "next": "end",
+        },
+        {"id": "end", "speaker": "系统", "text": "结束。", "ending": "end"},
+    ])
+    bundle = load_manifest(Path(__file__).parent.parent / "examples" / "manifest.json")
+    report = ResourceConsistencyChecker().check(script, bundle)
+
+    missing_ids = {(issue.category, issue.asset_id) for issue in report.missing_registration}
+    assert_true(("characters", "missing_hero") not in missing_ids, "示例角色不应被误报未登记")
+    unused_ids = {(issue.category, issue.asset_id) for issue in report.unused_manifest}
+    assert_true(("backgrounds", "classroom") in unused_ids, "未使用背景应进入未使用清单")
+    assert_true(any(issue.category == "ui" for issue in report.unused_manifest), "未使用 UI 应进入未使用清单")
+
+    file_missing = {(issue.category, issue.asset_id) for issue in report.missing_files}
+    assert_true(("characters", "luna") in file_missing, "缺失角色差分应进入文件缺失清单")
+    assert_true(("backgrounds", "classroom") in file_missing, "缺失背景应进入文件缺失清单")
+    assert_true(("cg", "memory_bridge") in file_missing, "缺失 CG 应进入文件缺失清单")
+    assert_true(any(issue.category == "ui" for issue in report.missing_files), "缺失 UI 应进入文件缺失清单")
+    assert_true(report.invalid_images == [], "示例 PNG 不应被标记无效")
+
+    filtered = ResourceConsistencyChecker().check(script, bundle, include_unused=False)
+    assert_true(filtered.unused_manifest == [], "关闭未使用报告后不应输出未使用清单")
+
+
+def test_main_menu_navigates_entries() -> None:
+    menu = MainMenu()
+    entry = menu.move_down()
+    assert_true(entry["id"] == "load", "向下导航应切换到第二项")
+    entry = menu.move_up()
+    assert_true(entry["id"] == "start", "向上导航应回到第一项")
+    entry = menu.select(2)
+    assert_true(entry["label"] == "设置", "按索引选择应返回设置项")
+    assert_true(menu.to_dict()["selected_index"] == 2, "菜单字典应记录当前索引")
+
+
+def test_settings_round_trip_preserves_ui_paths() -> None:
+    settings = SettingsState(
+        text_speed=0.05,
+        bgm_volume=0.7,
+        fullscreen=True,
+        dialogue_box_path="ui/box.png",
+        dialogue_border_path="ui/border.png",
+        name_box_path="ui/name.png",
+        choice_button_path="ui/button.png",
+    )
+    restored = SettingsState.from_dict(settings.to_dict())
+    assert_true(restored.text_speed == 0.05, "打字机速度应序列化还原")
+    assert_true(restored.bgm_volume == 0.7, "BGM 音量应序列化还原")
+    assert_true(restored.fullscreen, "全屏开关应序列化还原")
+    assert_true(restored.name_box_path == "ui/name.png", "名字框路径应序列化还原")
+    assert_true(restored.choice_button_path == "ui/button.png", "选项按钮路径应序列化还原")
+
+
+def test_rig_project_validates_parts_and_motion() -> None:
+    head = RigPart(part_id="head", name="头部", part_kind="head", image_path="characters/luna/head.png")
+    body = RigPart(part_id="body", name="身体", part_kind="body", parent_id="head")
+    mesh = RigMesh(mesh_id="face_mesh", part_id="head", grid_size=10.0)
+    motion = MotionClip(motion_id="blink", label="眨眼", loop=True, frames=[])
+    rig = CharacterRig(character_id="luna", parts=[head, body], meshes=[mesh], animations={"blink": motion.to_dict()})
+
+    repository = RigProjectRepository()
+    errors = repository.validate(rig)
+    assert_true(errors == [], f"绑定工程应通过校验: {errors}")
+
+    broken_body = RigPart(part_id="body", name="身体", part_kind="body", parent_id="missing")
+    broken_rig = CharacterRig(character_id="luna", parts=[broken_body])
+    broken_errors = repository.validate(broken_rig)
+    assert_true(any("父部件不存在" in error for error in broken_errors), "缺失父部件应被报告")
+
+    backend_registry = CharacterBackendRegistry()
+    assert_true("static_sprite" in backend_registry.names(), "默认静态后端应注册")
+    assert_true(
+        backend_registry.backend_for_format("live2d").backend_name == "static_sprite",
+        "未接入格式应回退静态后端",
+    )
+    backend = backend_registry.get()
+    backend.load_model("luna", rig)
+    assert_true(backend.active_characters()[0].character_id == "luna", "静态后端应记录当前角色")
+
+
+def test_rig_pose_evaluator_interpolates_and_accumulates() -> None:
+    body = RigPart(part_id="body", name="身体", part_kind="body", position=(0.0, 0.0))
+    head = RigPart(part_id="head", name="头部", part_kind="head", parent_id="body", position=(0.0, -100.0))
+    rig = CharacterRig(character_id="luna", parts=[body, head])
+
+    frame_a = MotionKeyframe(time=0.0, offset=(0.0, -100.0), rotation=0.0, scale=(1.0, 1.0), opacity=100, part_id="head")
+    frame_b = MotionKeyframe(time=1.0, offset=(0.0, -120.0), rotation=10.0, scale=(1.0, 1.0), opacity=100, part_id="head")
+    clip = MotionClip(motion_id="idle", label="待机", loop=True, frames=[frame_a, frame_b])
+
+    evaluator = SkeletonEvaluator(rig)
+    poses = {pose.part_id: pose for pose in evaluator.evaluate(clip, 0.5)}
+
+    head_pose = poses["head"]
+    assert_true(abs(head_pose.position[1] - (-110.0)) < 1e-6, "头部偏移应在两关键帧间线性插值")
+    assert_true(abs(head_pose.rotation - 5.0) < 1e-6, "头部旋转应在两关键帧间线性插值")
+    assert_true(poses["body"].position == (0.0, 0.0), "根部件位置应保持默认")
+
+    idle_poses = {pose.part_id: pose for pose in evaluator.evaluate(None, 0.0)}
+    assert_true(idle_poses["head"].position == (0.0, -100.0), "无动作时应使用部件默认位置")
+
+
+def test_motion_player_loops_stops_and_rejects_unknown() -> None:
+    body = RigPart(part_id="body", name="身体", part_kind="body")
+    idle = MotionClip(
+        motion_id="idle", label="待机", loop=True, duration=2.0,
+        frames=[MotionKeyframe(time=0.0), MotionKeyframe(time=2.0, rotation=8.0)],
+    )
+    once = MotionClip(
+        motion_id="once", label="单次", loop=False, duration=2.0,
+        frames=[MotionKeyframe(time=0.0), MotionKeyframe(time=2.0, rotation=-8.0)],
+    )
+    rig = CharacterRig(
+        character_id="luna", parts=[body],
+        animations={"idle": idle.to_dict(), "once": once.to_dict()},
+    )
+
+    player = MotionPlayer(rig)
+    player.play("idle")
+    player.update(2.5)
+    assert_true(player.state().loop and player.state().time == 0.5, "循环动作应按时长回绕")
+
+    player.play("once")
+    player.update(5.0)
+    assert_true(player.state().time == 2.0, "非循环动作应停在末帧")
+
+    try:
+        player.play("missing")
+        assert_true(False, "未知动作应抛出 KeyError")
+    except KeyError:
+        pass
+
+    player.stop()
+    assert_true(player.state().playing is False, "停止后应退出播放状态")
+
+
+def test_rig2d_backend_loads_applies_expression_and_unloads() -> None:
+    body = RigPart(part_id="body", name="身体", part_kind="body")
+    smile = MotionClip(motion_id="smile", label="微笑", loop=True, duration=1.0, frames=[MotionKeyframe(time=0.0)])
+    rig = CharacterRig(character_id="luna", parts=[body], animations={"smile": smile.to_dict()})
+
+    registry = CharacterBackendRegistry()
+    backend = registry.backend_for_format("ruic")
+    assert_true(isinstance(backend, Rig2DBackend), "ruic 格式应解析到 Rig2D 后端")
+
+    backend.load_model("luna", rig)
+    backend.apply_state(RenderCharacter(character_id="luna", expression="smile"))
+    player = backend.player("luna")
+    assert_true(player is not None and player.state().playing, "表情命中动作时应进入播放")
+    assert_true(len(backend.poses("luna")) == 1, "后端应输出部件姿态")
+
+    backend.apply_state(RenderCharacter(character_id="luna", expression="neutral"))
+    assert_true(player.state().playing is False, "表情无对应动作时应停止动作")
+
+    backend.unload("luna")
+    assert_true(backend.active_characters() == [], "卸载后应清空角色状态")
+
+
+def test_resolver_resolves_rig_part_image_and_preset() -> None:
+    from galgame_toolkit.assets.registry.character_registry import CharacterAsset
+
+    bundle = ResourceBundle()
+    bundle.characters.register(
+        "luna",
+        CharacterAsset(
+            character_id="luna",
+            name="luna",
+            portraits={"default": "p/default.png"},
+            expressions={"smile": {"face": {"mouth_shape": "A", "eye_open_left": 0.3}}},
+            rig_path="rigs/luna.json",
+            model_format="ruic",
+        ),
+    )
+    resolver = ResourceResolver(bundle)
+
+    rig = resolver.rig_path("luna")
+    assert_true(rig is not None and rig.name == "luna.json", "Rig 工程路径应经解析器解析")
+
+    part = resolver.part_image("luna", "head.png")
+    assert_true(part is not None and part.name == "head.png", "部件贴图路径应经解析器解析")
+
+    preset = resolver.expression_preset("luna", "smile")
+    assert_true(preset is not None and preset["face"]["mouth_shape"] == "A", "应取回表情预设面部参数")
+
+    assert_true(resolver.rig_path("ghost") is None, "未登记角色 Rig 路径应返回 None")
+
+
+def test_rig2d_backend_applies_preset_outfit_and_transparency() -> None:
+    from galgame_toolkit.assets.registry.character_registry import CharacterAsset
+
+    bundle = ResourceBundle()
+    bundle.characters.register(
+        "luna",
+        CharacterAsset(
+            character_id="luna",
+            name="luna",
+            expressions={"smile": {"face": {"mouth_shape": "A", "eye_open_left": 0.3, "blush": 0.6}}},
+        ),
+    )
+    resolver = ResourceResolver(bundle)
+
+    body = RigPart(part_id="body", name="身体", part_kind="body")
+    head = RigPart(
+        part_id="head",
+        name="头部",
+        part_kind="head",
+        meta={"variants": {"winter": "head_winter.png"}},
+    )
+    rig = CharacterRig(character_id="luna", parts=[body, head])
+
+    backend = Rig2DBackend(resolver)
+    backend.load_model("luna", rig)
+    backend.apply_state(RenderCharacter(character_id="luna", expression="smile", outfit="winter", transparency=80))
+    for _ in range(60):
+        backend.tick(1 / 60)
+
+    poses = {pose.part_id: pose for pose in backend.poses("luna")}
+    head_pose = poses["head"]
+    assert_true(head_pose.image_path == "head_winter.png", "服装变体应选中对应部件贴图")
+    assert_true(head_pose.face.mouth_shape == "A", "表情预设应覆盖嘴型")
+    assert_true(abs(head_pose.face.eye_open_left - 0.3) < 0.02, "表情预设应覆盖眼睛参数")
+    assert_true(abs(head_pose.face.blush - 0.6) < 0.02, "表情预设应覆盖腮红")
+    assert_true(head_pose.opacity == 80, "角色透明度应乘到部件姿态")
+    assert_true(poses["body"].image_path is None, "无变体且无原图的部件应回退空贴图")
+
+
+def test_rig_model_round_trip_extended_fields() -> None:
+    part = RigPart(
+        part_id="eye", name="眼", part_kind="eye",
+        bbox=(0.1, 0.2, 0.5, 0.6), explode_z=1.5,
+        hide_in_list=True, grid=(4, 3),
+        pivot=(0.5, 0.5),
+    )
+    rig = CharacterRig(
+        character_id="demo", canvas_size=(100, 120),
+        anchors={"eye": (0.5, 0.4)}, blush_uv={"left": [0.2, 0.3]},
+        parts=[part],
+    )
+    restored = CharacterRig.from_dict(rig.to_dict())
+    rp = restored.part("eye")
+    assert_true(rp.bbox == (0.1, 0.2, 0.5, 0.6), "归一化包围盒应往返保留")
+    assert_true(rp.explode_z == 1.5 and rp.linked_ids == [], "分层深度与关联层应保留")
+    assert_true(rp.hide_in_list and rp.grid == (4, 3), "隐藏标记与网格细分应保留")
+    assert_true(restored.canvas_size == (100, 120), "画布尺寸应保留")
+    assert_true(restored.anchors["eye"] == (0.5, 0.4), "锚点应保留")
+
+    repo = RigProjectRepository()
+    assert_true(repo.validate(restored) == [], "合法清单应无校验错误")
+
+    linked = RigPart(part_id="eye", name="眼", part_kind="eye", linked_ids=["iris", "lash"])
+    bad_link = CharacterRig(character_id="bad", parts=[linked])
+    errors = repo.validate(bad_link)
+    assert_true(any("iris" in e for e in errors), "关联层不存在应报错")
+
+    bad_bbox = RigPart(part_id="b", name="b", part_kind="body", bbox=(1.2, 0.0, 0.2, 0.5))
+    errors = repo.validate(CharacterRig(character_id="bb", parts=[bad_bbox]))
+    assert_true(any("包围盒" in e for e in errors), "越界包围盒应报错")
+
+
+def test_spring1d_settles_without_divergence() -> None:
+    spring = Spring1D(stiffness=120.0, damping=12.0)
+    for _ in range(120):
+        spring.step(1.0, 1 / 60)
+    assert_true(abs(spring.x - 1.0) < 0.02, "弹簧应趋近目标值")
+    assert_true(abs(spring.v) < 1.0, "弹簧末段速度应收敛")
+
+    springs = RigSpringSet()
+    springs.ensure("hair", stiffness=120.0, damping=12.0)
+    out = springs.step({"hair": 0.8}, 1 / 60)
+    assert_true("hair" in out, "弹簧集合应返回各段位移")
+
+
+def test_runtime_state_clamp_lerp_and_face_roundtrip() -> None:
+    state = RigRuntimeState(head_x=5.0, blush=3.0)
+    assert_true(state.head_x == 1.0 and state.blush == 1.0, "越界状态量应被钳制")
+    other = RigRuntimeState(head_x=-1.0, blush=0.0, gaze_x=0.5)
+    mixed = state.lerp(other, 0.5)
+    assert_true(abs(mixed.head_x) < 1e-6 and abs(mixed.blush - 0.5) < 1e-6, "线性插值应生效")
+
+    face = mixed.to_face()
+    restored = RigRuntimeState()
+    restored.apply_face(face)
+    assert_true(abs(restored.gaze_x - mixed.gaze_x) < 1e-6, "面部参数应回写往返")
+
+
+def test_blink_controller_closes_then_opens() -> None:
+    blink = BlinkController(min_interval=0.0, max_interval=0.0, close_duration=0.08, open_duration=0.14)
+    blink.next_delay = 0.0
+    blink.update(1 / 60)  # 触发 idle -> closing
+    eye = 1.0
+    for _ in range(5):
+        eye = blink.update(1 / 60)
+    assert_true(eye <= 0.02, "闭眼段应把眼睁度压到接近 0")
+    for _ in range(10):
+        eye = blink.update(1 / 60)
+    assert_true(eye >= 0.99, "睁眼段应回睁")
+
+
+def test_blink_default_rng_runs_full_cycle() -> None:
+    """默认构造不得把 _rng 建成 float；跑完一个完整闭→睁周期不应抛 TypeError。"""
+
+    blink = BlinkController(min_interval=0.0, max_interval=0.0)
+    assert_true(callable(blink._rng), "默认随机源必须是可调用对象")
+    for _ in range(240):
+        eye = blink.update(1 / 60)
+    assert_true(0.0 <= eye <= 1.0, "眼睁度应落在 0~1 区间")
+
+
+def test_extract_primitives_key_diff_crop_bleed() -> None:
+    if skip_if_missing_image(__name__):
+        return
+    from PIL import Image
+    import numpy as np
+    from galgame_toolkit.rig.extract import (
+        bleed_rgb_into_transparent,
+        chroma_key_green,
+        clean_alpha_specks,
+        extract_diff_feature,
+        tight_crop_bbox,
+    )
+
+    arr = np.zeros((40, 40, 3), dtype=np.uint8)
+    arr[:, :] = (0, 255, 0)
+    arr[15:25, 15:25] = (220, 40, 40)
+    keyed = chroma_key_green(Image.fromarray(arr, "RGB"))
+    assert_true(keyed[0, 0, 3] == 0 and keyed[20, 20, 3] == 255, "绿幕背景应透明、前景应保留")
+    assert_true(tuple(keyed[0, 0, :3]) == (0, 0, 0), "透明区 RGB 应清零")
+
+    src = np.full((40, 40, 3), (180, 180, 180), dtype=np.uint8)
+    blank = np.full((40, 40, 3), (180, 180, 180), dtype=np.uint8)
+    src[15:25, 15:25] = (30, 60, 180)
+    diff = extract_diff_feature(src, blank, (0, 0, 40, 40))
+    assert_true(diff[20, 20, 3] > 100, "差分区域应出不透明掩码")
+    assert_true(diff[5, 5, 3] == 0, "无差异区域应透明")
+
+    cleaned = clean_alpha_specks(diff, min_alpha=12)
+    _, norm = tight_crop_bbox(cleaned, pad=2)
+    assert_true(norm[0] <= 15 / 40 and norm[2] >= 25 / 40, "紧裁剪归一化包围盒应覆盖前景")
+
+    bled = bleed_rgb_into_transparent(keyed, iters=1)
+    assert_true(bled.shape == keyed.shape, "颜色扩散应保持形状")
+
+
+def test_eye_components_split_into_four_layers() -> None:
+    """单眼拆成 sclera/iris/lid/lash 四层，落点为归一化坐标，虹膜与睫毛层有像素。"""
+
+    if skip_if_missing_image(__name__):
+        return
+    import numpy as np
+    from galgame_toolkit.rig.extract import split_eye_components
+
+    W, H = 60, 60
+    head = np.full((H, W, 3), (235, 196, 180), dtype=np.uint8)
+    blank = np.full((H, W, 3), (235, 196, 180), dtype=np.uint8)
+    head[22:38, 20:40] = (70, 120, 200)  # 蓝虹膜
+    head[20:24, 18:42] = (40, 30, 40)  # 上睫毛
+    head_rgba = np.dstack([head, np.full((H, W), 255, np.uint8)])
+    blank_rgba = np.dstack([blank, np.full((H, W), 255, np.uint8)])
+
+    sclera, iris, lid, lash, center, lash_cy = split_eye_components(
+        head_rgba, blank_rgba, (10, 18, 50, 42)
+    )
+    for layer in (sclera, iris, lid, lash):
+        assert_true(layer.shape == (H, W, 4), "四层应全画布 RGBA")
+    assert_true(0 <= center[0] <= 1 and 0 <= center[1] <= 1, "虹膜落点应为归一化坐标")
+    assert_true(0 <= lash_cy <= 1, "睫毛落点应为归一化坐标")
+    assert_true(iris[..., 3].sum() > 0 and lash[..., 3].sum() > 0, "虹膜与睫毛层应有有效像素")
+
+
+def test_mouth_drawing_pout_and_surprised() -> None:
+    """4x 超采样绘制噘嘴与惊讶嘴，两张全画布差分均有笔触。"""
+
+    if skip_if_missing_image(__name__):
+        return
+    import numpy as np
+    from galgame_toolkit.rig.extract import make_anime_pout_and_surprised_mouths
+
+    pout, surp = make_anime_pout_and_surprised_mouths(80, 80, 40.0, 52.0)
+    assert_true(pout.shape == (80, 80, 4) and surp.shape == (80, 80, 4), "两张差分应为全画布 RGBA")
+    assert_true(pout[..., 3].sum() > 0 and surp[..., 3].sum() > 0, "噘嘴与惊讶嘴应有笔触")
+
+
+def test_clean_brow_ink_replaces_ink_color() -> None:
+    """眉笔清洗把混肤光晕填成深蓝眉墨并保留可见。"""
+
+    if skip_if_missing_image(__name__):
+        return
+    import numpy as np
+    from galgame_toolkit.rig.extract import clean_brow_ink
+
+    arr = np.zeros((30, 30, 4), np.uint8)
+    arr[10:14, 8:22] = [180, 170, 160, 200]
+    out = clean_brow_ink(arr)
+    assert_true(out[11, 15, 3] > 0, "眉墨应保留可见")
+    assert_true(out[11, 15, 2] > out[11, 15, 0], "眉墨应填成深蓝（蓝相大于红相）")
+
+
+def test_expression_presets_map_to_runtime_state() -> None:
+    """参考 7 套表情标定应映射到运行时状态，未知表情返回 None。"""
+
+    ids = expression_preset_ids()
+    assert_true(len(ids) == 7, "参考应含 7 套表情")
+
+    pout = expression_to_state("pout")
+    assert_true(pout is not None and pout.mouth_pout == 1.0 and pout.blush > 0.0, "噘嘴预设应置 mouth_pout")
+    wink = expression_to_state("wink")
+    assert_true(wink is not None and wink.eye_r == 0.0 and wink.eye_l == 1.0, "wink 应单眼闭")
+    surp = expression_to_state("surprised")
+    assert_true(surp is not None and surp.mouth_surp == 1.0, "惊讶预设应置 mouth_surp")
+    assert_true(expression_to_state("nonexistent") is None, "未知表情返回 None")
+
+
+def test_motion_presets_curve_and_spring_targets() -> None:
+    """六套动作曲线输出目标量；微风弹簧段名对齐标定表。"""
+
+    nod = motion_targets("nod", 0.5)
+    assert_true("head_y" in nod, "nod 应输出低头量")
+    assert_true(abs(nod["head_y"]) <= 1.0, "低头量应在归一化量程内")
+    talk = motion_targets("talk", 0.0)
+    assert_true(talk["mouth_shape"] == "A" and talk["eye_l"] == 1.0, "talk 应置嘴型与睁眼")
+    # 单次动作到时停止；nod 时长 1.85s，tilt 2.6s，bounce 1.05s。
+    assert_true(MOTION_DURATION["nod"] == 1.85 and MOTION_DURATION["tilt"] == 2.6, "单次动作复位时长应对齐参考")
+    assert_true("talk" in LOOP_MOTIONS and "breeze" in LOOP_MOTIONS, "talk/breeze 应可循环")
+    breeze = breeze_spring_targets(0.3)
+    assert_true(all(seg in SPRING_PRESETS for seg in breeze), "微风弹簧段名应对齐标定表")
+    assert_true("side_hair_left" in breeze and "tail_tip" in breeze, "应驱动侧发与尾尖")
+
+
+def test_runtime_state_approach_converges_to_target() -> None:
+    """指数逼近应收敛到目标状态量。"""
+
+    cur = RigRuntimeState.zero()
+    target = RigRuntimeState(head_x=1.0, blush=0.8)
+    for _ in range(120):
+        cur.approach(target, 1 / 60)
+    assert_true(abs(cur.head_x - 1.0) < 0.02 and abs(cur.blush - 0.8) < 0.02, "指数逼近应收敛到目标")
+
+
+def test_reference_pipeline_layers_and_anchors() -> None:
+    """参考 25 层规格齐全；锚点/腮红 UV 按部件质心与盒计算。"""
+
+    layers = default_reference_layers()
+    assert_true(len(layers) == 25, "参考工程应含 25 层")
+    eye = [x for x in layers if x.part_kind == "eye"]
+    assert_true(len(eye) == 10, "双眼各五层共 10 个眼部件")
+
+    if skip_if_missing_image(__name__):
+        return
+    import numpy as np
+
+    W, H = 80, 100
+    parts: dict = {}
+    boxes: dict[str, tuple[int, int, int, int]] = {}
+    for pid, cy in [
+        ("face_base", 50), ("eye_left", 40), ("eye_right", 40), ("mouth_closed", 62),
+        ("brow_left", 30), ("brow_right", 30), ("ear_left", 45), ("ear_right", 45),
+        ("whale_tail", 80), ("body", 70),
+    ]:
+        arr = np.zeros((H, W, 4), np.uint8)
+        arr[cy - 4:cy + 4, 30:50] = [200, 180, 170, 220]
+        parts[pid] = arr
+        boxes[pid] = (30, cy - 4, 50, cy + 4)
+
+    anchor_data = compute_anchors(parts, boxes, (W, H), 40.0, 25)
+    anchors = anchor_data["anchors"]
+    blush = anchor_data["blush_uv"]
+    assert_true({"mouth", "eyeL", "eyeR", "neck", "waist"} <= set(anchors), "锚点应含嘴/眼/颈/腰")
+    assert_true({"left", "right", "radius"} <= set(blush), "腮红 UV 应含左右点与半径")
+
+
+def test_rig_backend_pout_surp_weights_and_gaze_offset() -> None:
+    """噘嘴/惊讶嘴按参考权重分配；虹膜层叠加视线平移。"""
+
+    mouth = RigPart(part_id="mouth_closed", name="嘴", part_kind="mouth",
+                    linked_ids=["mouth_open", "mouth_pout", "mouth_surprised"])
+    mo = RigPart(part_id="mouth_open", name="张嘴", part_kind="mouth")
+    mp = RigPart(part_id="mouth_pout", name="噘嘴", part_kind="mouth")
+    ms = RigPart(part_id="mouth_surprised", name="惊讶", part_kind="mouth")
+    eye = RigPart(part_id="eye_left_iris", name="虹膜", part_kind="eye", meta={"iris_rx": 12.0, "iris_ry": 12.0})
+    rig = CharacterRig(character_id="demo", parts=[mouth, mo, mp, ms, eye])
+
+    backend = Rig2DBackend()
+    backend.load_model("demo", rig)
+    backend.apply_state(RenderCharacter(character_id="demo", extra={"mouth_shape": "pout"}))
+    poses = {p.part_id: p for p in backend.poses("demo")}
+    assert_true(poses["mouth_pout"].opacity > 0, "噘嘴层应有权重")
+    assert_true(poses["mouth_open"].opacity == 0 and poses["mouth_surprised"].opacity == 0, "其余嘴型应隐藏")
+
+    backend.apply_state(RenderCharacter(character_id="demo", extra={"gaze_x": 1.0, "gaze_y": 0.0}))
+    poses = {p.part_id: p for p in backend.poses("demo")}
+    assert_true(poses["eye_left_iris"].position[0] > 0, "虹膜层应叠加视线水平平移")
+
+
+def test_extract_manifest_conversion_round_trip() -> None:
+    manifest = {
+        "canvasW": 100, "canvasH": 120,
+        "anchors": {"eye": [0.5, 0.4]},
+        "blushUV": {"left": [0.2, 0.3]},
+        "layers": [
+            {"id": "mouth", "label": "嘴", "file": "mouth.png", "cols": 4, "rows": 2,
+             "explodeZ": 1.6, "bbox": [0.3, 0.6, 0.7, 0.8], "linkedIds": ["mouth_open"]},
+        ],
+    }
+    rig = manifest_to_rig(manifest)
+    restored = rig_to_manifest(rig)
+    layer = restored["layers"][0]
+    assert_true(layer["id"] == "mouth" and layer["linkedIds"] == ["mouth_open"], "关联差分层应往返")
+    assert_true(restored["canvasW"] == 100 and restored["anchors"]["eye"] == [0.5, 0.4], "画布与锚点应往返")
+
+
+def test_rig_backend_applies_extra_state_and_linked_layers() -> None:
+    mouth = RigPart(part_id="mouth", name="嘴", part_kind="mouth",
+                    linked_ids=["mouth_open", "mouth_pout", "mouth_surprised"])
+    mouth_open = RigPart(part_id="mouth_open", name="张嘴", part_kind="mouth")
+    mouth_pout = RigPart(part_id="mouth_pout", name="噘嘴", part_kind="mouth")
+    mouth_surp = RigPart(part_id="mouth_surprised", name="惊讶", part_kind="mouth")
+    eye = RigPart(part_id="eye", name="眼", part_kind="eye", linked_ids=["eye_closed"])
+    eye_closed = RigPart(part_id="eye_closed", name="闭眼", part_kind="eye")
+    rig = CharacterRig(character_id="demo", parts=[mouth, mouth_open, mouth_pout, mouth_surp, eye, eye_closed])
+
+    backend = Rig2DBackend()
+    backend.load_model("demo", rig)
+    backend.apply_state(RenderCharacter(character_id="demo", expression="neutral", extra={"mouth_shape": "A"}))
+    poses = {p.part_id: p for p in backend.poses("demo")}
+    assert_true(poses["mouth_open"].opacity == 100, "张嘴层应被选中")
+    assert_true(poses["mouth_pout"].opacity == 0 and poses["mouth_surprised"].opacity == 0, "其余嘴型差分层应隐藏")
+    assert_true(poses["eye_closed"].opacity == 0, "睁眼时闭眼层应隐藏")
+
+    backend.apply_state(RenderCharacter(character_id="demo", expression="neutral",
+                                       extra={"eye_l": 0.0, "eye_r": 0.0}))
+    poses = {p.part_id: p for p in backend.poses("demo")}
+    assert_true(poses["eye_closed"].opacity == 100, "闭眼时闭眼层应显示")
+    assert_true(poses["eye"].opacity == 0, "闭眼差分覆盖时主睁眼层应隐藏，避免双重眼")
+
+
+def test_linked_layers_blend_across_close_threshold() -> None:
+    """闭眼在阈值区间内线性混合；边界值不应误触发，半闭态两层按比例可见。"""
+
+    eye = RigPart(part_id="eye", name="眼", part_kind="eye", linked_ids=["eye_closed"])
+    eye_closed = RigPart(part_id="eye_closed", name="闭眼", part_kind="eye")
+    rig = CharacterRig(character_id="demo", parts=[eye, eye_closed])
+
+    backend = Rig2DBackend()
+    backend.load_model("demo", rig)
+
+    # 阈值边界：睁度 0.35 恰好不闭眼，睁眼主层满透明、闭眼层隐藏
+    backend.apply_state(RenderCharacter(character_id="demo", expression="neutral",
+                                       extra={"eye_l": 0.35, "eye_r": 0.35}))
+    poses = {p.part_id: p for p in backend.poses("demo")}
+    assert_true(poses["eye"].opacity == 100 and poses["eye_closed"].opacity == 0, "阈值边界不应触发闭眼")
+
+    # 半闭：睁度 0.175，闭眼强度 0.5，两层各约 50
+    backend.apply_state(RenderCharacter(character_id="demo", expression="neutral",
+                                       extra={"eye_l": 0.175, "eye_r": 0.175}))
+    poses = {p.part_id: p for p in backend.poses("demo")}
+    assert_true(abs(poses["eye_closed"].opacity - 50) <= 1, "半闭态闭眼层应约半透明")
+    assert_true(abs(poses["eye"].opacity - 50) <= 1, "半闭态主层应约半透明")
+
+
+def test_head_pose_derives_runtime_head_state() -> None:
+    """动作帧头部姿态应派生到 runtime 的 head_z/head_x，弹簧段跟随头部目标。"""
+
+    head = RigPart(part_id="head", name="头部", part_kind="head")
+    hair = RigPart(
+        part_id="hair", name="头发", part_kind="hair",
+        meta={"spring": {"segment": "hair", "stiffness": 120.0, "damping": 12.0, "scale": 5.0}},
+    )
+    frame = MotionKeyframe(time=0.0, part_id="head", rotation=12.0, offset=(30.0, 0.0))
+    clip = MotionClip(motion_id="idle", label="待机", loop=True, frames=[frame])
+    rig = CharacterRig(character_id="demo", parts=[head, hair], animations={"idle": clip.to_dict()})
+
+    backend = Rig2DBackend()
+    backend.load_model("demo", rig)
+    backend.apply_state(RenderCharacter(character_id="demo", expression="idle"))
+    for _ in range(60):
+        backend.tick(1 / 60)
+
+    runtime = backend.runtime("demo")
+    assert_true(runtime is not None and abs(runtime.head_z - 1.0) < 0.06, "头部滚转应派生到 head_z（叠加待机漂移）")
+    assert_true(runtime is not None and abs(runtime.head_x - 0.25) < 0.06, "头部位移应派生到 head_x（叠加待机漂移）")
+    hair_spring = backend._springs["demo"].springs.get("hair")
+    assert_true(hair_spring is not None, "tick 内应注册头发弹簧段")
+    assert_true(abs(hair_spring.x - runtime.head_z) < 0.15, "弹簧段应收敛到头部目标")
+
+
+def test_wink_closes_single_eye_independently() -> None:
+    """单眼眨（wink）：左右眼按各自 eye_l/eye_r 独立计算，不联动闭眼。"""
+
+    eye_l = RigPart(part_id="eye_left", name="左眼", part_kind="eye", linked_ids=["eye_left_closed"])
+    eye_lc = RigPart(part_id="eye_left_closed", name="左眼闭", part_kind="eye")
+    eye_r = RigPart(part_id="eye_right", name="右眼", part_kind="eye", linked_ids=["eye_right_closed"])
+    eye_rc = RigPart(part_id="eye_right_closed", name="右眼闭", part_kind="eye")
+    rig = CharacterRig(character_id="demo", parts=[eye_l, eye_lc, eye_r, eye_rc])
+
+    backend = Rig2DBackend()
+    backend.load_model("demo", rig)
+    backend.apply_state(RenderCharacter(character_id="demo", expression="neutral",
+                                       extra={"eye_l": 0.0, "eye_r": 1.0}))
+    poses = {p.part_id: p.opacity for p in backend.poses("demo")}
+    assert_true(poses["eye_left"] == 0 and poses["eye_left_closed"] == 100, "左眼应闭")
+    assert_true(poses["eye_right"] == 100 and poses["eye_right_closed"] == 0, "右眼应睁，不被联动闭眼")
+
+
+def test_idle_drift_breath_and_body_follow() -> None:
+    """待机漂移与呼吸随时间起伏；身体滞后跟随头部水平/滚转量。"""
+
+    head = RigPart(part_id="head", name="头部", part_kind="head")
+    rig = CharacterRig(character_id="demo", parts=[head])
+    backend = Rig2DBackend()
+    backend.load_model("demo", rig)
+    backend.apply_state(RenderCharacter(character_id="demo", expression="neutral"))
+
+    breaths: list[float] = []
+    for _ in range(120):
+        backend.tick(1 / 60)
+        breaths.append(backend.runtime("demo").breath)
+
+    runtime = backend.runtime("demo")
+    assert_true(0.0 <= runtime.breath <= 1.0, "呼吸量应在量程内")
+    assert_true(max(breaths) - min(breaths) > 0.2, "呼吸应随时间起伏，而非恒定")
+    assert_true(abs(runtime.body_x - runtime.head_x * 0.16) < 0.05, "身体应滞后跟随头部水平量")
+    assert_true(abs(runtime.body_z - runtime.head_z * 0.22) < 0.05, "身体应滞后跟随头部滚转量")
+
+
+def test_thinking_drifts_gaze_and_ahoge() -> None:
+    """思考表情叠加视线漂移，并携带呆毛抽动量。"""
+
+    head = RigPart(part_id="head", name="头部", part_kind="head")
+    rig = CharacterRig(character_id="demo", parts=[head])
+    backend = Rig2DBackend()
+    backend.load_model("demo", rig)
+    backend.apply_state(RenderCharacter(character_id="demo", expression="thinking"))
+    for _ in range(10):
+        backend.tick(1 / 60)
+
+    runtime = backend.runtime("demo")
+    assert_true(abs(runtime.gaze_x) > 0.0 or abs(runtime.gaze_y) > 0.0, "思考表情应叠加视线漂移")
+    assert_true(abs(runtime.meta.get("think_ahoge", 0.0)) > 0.0, "思考表情应带呆毛抽动量")
+
+
+def test_single_motion_auto_stops_after_duration() -> None:
+    """单次动作（nod）超过参考时长后自动停止；循环动作不被提前终止。"""
+
+    head = RigPart(part_id="head", name="头部", part_kind="head")
+    frame = MotionKeyframe(time=0.0, part_id="head", rotation=0.0)
+    clip = MotionClip(motion_id="nod", label="点头", loop=False, frames=[frame])
+    loop_clip = MotionClip(motion_id="talk", label="说话", loop=True, frames=[frame])
+    rig = CharacterRig(
+        character_id="demo",
+        parts=[head],
+        animations={"nod": clip.to_dict(), "talk": loop_clip.to_dict()},
+    )
+
+    backend = Rig2DBackend()
+    backend.load_model("demo", rig)
+    backend.apply_state(RenderCharacter(character_id="demo", expression="nod"))
+    player = backend.player("demo")
+    assert_true(player is not None and player.playing, "nod 应开始播放")
+    for _ in range(120):
+        backend.tick(1 / 60)
+    assert_true(player is not None and not player.playing, "nod 超过 1.85s 应自动停止")
+
+    backend.apply_state(RenderCharacter(character_id="demo", expression="talk"))
+    for _ in range(120):
+        backend.tick(1 / 60)
+    assert_true(player is not None and player.playing, "talk 属循环动作，不应被提前终止")
+
+
+def test_spring_excited_by_head_velocity() -> None:
+    """头部角速度差应给标准弹簧段注入速度，产生滞后摆动。"""
+
+    head = RigPart(part_id="head", name="头部", part_kind="head")
+    hair = RigPart(
+        part_id="bangs_x", name="刘海", part_kind="hair",
+        meta={"spring": {"segment": "bangs_x", "stiffness": 120.0, "damping": 12.0, "scale": 5.0}},
+    )
+    rig = CharacterRig(character_id="demo", parts=[head, hair])
+    backend = Rig2DBackend()
+    backend.load_model("demo", rig)
+    backend.apply_state(RenderCharacter(character_id="demo", expression="neutral", extra={"head_z": 1.0}))
+    backend.tick(1 / 60)
+
+    spring = backend._springs["demo"].springs.get("bangs_x")
+    assert_true(spring is not None, "应注册刘海弹簧段")
+    assert_true(abs(spring.v) > 0.0, "头部角速度应给弹簧段注入速度")
+
+
+def test_extract_diff_feature_accepts_float01_and_validates_shape() -> None:
+    """float32 0~1 输入应自动升位出掩码；形状不符应抛 TypeError，不静默全透明。"""
+
+    if skip_if_missing_image(__name__):
+        return
+    import numpy as np
+    from galgame_toolkit.rig.extract import extract_diff_feature
+
+    src = np.full((40, 40, 3), 180 / 255, dtype=np.float32)
+    blank = np.full((40, 40, 3), 180 / 255, dtype=np.float32)
+    src[15:25, 15:25] = np.array([30, 60, 180]) / 255
+    diff = extract_diff_feature(src, blank, (0, 0, 40, 40))
+    assert_true(diff[20, 20, 3] > 100, "float01 输入应自动升位并出掩码")
+
+    bad = np.zeros((40, 40), dtype=np.uint8)
+    try:
+        extract_diff_feature(bad, blank, (0, 0, 40, 40))
+        assert_true(False, "错误形状应抛 TypeError")
+    except TypeError:
+        pass
+
+
+def test_interior_mask_preserves_features_on_seamed_sheet() -> None:
+    """带 1px 接缝的合成图上，内部掩码应先填洞再轻腐蚀，不把五官区掏空。"""
+
+    if skip_if_missing_image(__name__):
+        return
+    import numpy as np
+    from galgame_toolkit.rig.extract import _build_interior_mask
+
+    blank = np.full((40, 40, 4), 255, dtype=np.uint8)
+    blank[20, :, 3] = 0  # 一条横向透明接缝
+    mask = _build_interior_mask(blank, erode=3)
+    coverage = float(mask.mean())
+    assert_true(coverage > 0.8, f"轻核+填洞不应把脸区掏空，覆盖率 {coverage:.2f}")
+
+
+def test_mouth_fallback_reports_missing_link_warning() -> None:
+    """嘴型缺少对应差分层时，校验给警告、后端记一次退化告警，不静默退回闭嘴。"""
+
+    mouth = RigPart(part_id="mouth", name="嘴", part_kind="mouth", linked_ids=["mouth_open"])
+    mouth_open = RigPart(part_id="mouth_open", name="张嘴", part_kind="mouth")
+    rig = CharacterRig(character_id="demo", parts=[mouth, mouth_open])
+
+    warnings = RigProjectRepository().validate_warnings(rig)
+    assert_true(any("pout" in w for w in warnings), "应告警缺噘嘴差分")
+    assert_true(any("surprised" in w for w in warnings), "应告警缺惊讶差分")
+
+    backend = Rig2DBackend()
+    backend.load_model("demo", rig)
+    backend.apply_state(RenderCharacter(character_id="demo", expression="neutral", extra={"mouth_shape": "pout"}))
+    backend.poses("demo")
+    assert_true(("mouth", "pout") in backend._mouth_warnings, "嘴型退化应记一次告警")
+
+
+def test_extract_project_builds_manifest_from_sheets() -> None:
+    if skip_if_missing_image(__name__):
+        return
+    from PIL import Image
+    import numpy as np
+
+    with tempfile.TemporaryDirectory() as directory:
+        source = Path(directory) / "raw"
+        source.mkdir()
+        out = Path(directory) / "out"
+        body = np.zeros((40, 40, 3), dtype=np.uint8)
+        body[:, :] = (0, 255, 0)
+        body[10:30, 10:30] = (230, 200, 180)
+        Image.fromarray(body, "RGB").save(source / "body.png")
+        config = {
+            "character_id": "demo",
+            "canvas_size": [40, 40],
+            "anchors": {},
+            "blush_uv": {},
+            "parts": [
+                {"part_id": "body", "name": "身体", "part_kind": "body", "source": "body.png"},
+            ],
+        }
+        rig = extract_rig_project(config, source, out)
+        assert_true(len(rig.parts) == 1, "应提取出一个部件")
+        assert_true((out / "rig_manifest.json").exists(), "应写出清单 JSON")
+        errors = RigProjectRepository().validate(rig)
+        assert_true(errors == [], f"提取清单应合法: {errors}")
+
+
+def test_backend_registry_maps_rig_and_fallback_formats() -> None:
+    registry = CharacterBackendRegistry()
+    for fmt in ("ruic", "ruic2d", "rig2d"):
+        assert_true(registry.backend_for_format(fmt).backend_name == "rig2d", f"{fmt} 应映射到 rig2d")
+    for fmt in ("live2d", "spine", "static"):
+        assert_true(registry.backend_for_format(fmt).backend_name == "static_sprite", f"{fmt} 应回退静态后端")
+    try:
+        registry.get("does_not_exist")
+        assert_true(False, "未注册后端应抛出 KeyError")
+    except KeyError:
+        pass
+
+
+def test_scene_choices_carry_selected_index() -> None:
+    engine = GalGameEngine(build_script())
+    engine.start("start")
+    engine.choice_layout.selected_index = 1
+    scene = SceneAdapter().build_scene(engine)
+    assert_true(len(scene.choices) == 2, "场景应收集当前节点全部可见选项")
+    assert_true(scene.choices[0]["selected"] is False, "未选中项不应高亮")
+    assert_true(scene.choices[1]["selected"] is True, "选中项应高亮")
+    assert_true(scene.to_dict()["choices"][1]["selected"] is True, "选项状态应随场景导出")
+
+
+def test_portrait_resolver_prefers_outfit_expression_combo() -> None:
+    from galgame_toolkit.assets.registry.character_registry import CharacterAsset
+
+    bundle = ResourceBundle()
+    bundle.characters.register(
+        "luna",
+        CharacterAsset(
+            character_id="luna",
+            name="luna",
+            portraits={"default": "p/default.png", "smile": "p/smile.png", "winter:smile": "p/winter_smile.png"},
+            outfits={"winter": "p/winter.png"},
+        ),
+    )
+    resolver = ResourceResolver(bundle)
+
+    combo = resolver.character_portrait("luna", "smile", "winter")
+    assert_true(combo is not None and combo.name == "winter_smile.png", "服装×表情组合键应优先")
+
+    plain = resolver.character_portrait("luna", "smile")
+    assert_true(plain is not None and plain.name == "smile.png", "无服装时应取表情差分")
+
+    fallback = resolver.character_portrait("luna", "frown", "winter")
+    assert_true(fallback is not None and fallback.name == "winter.png", "无表情差分回退服装整套立绘")
+
+    assert_true(resolver.character_portrait("ghost", "smile") is None, "未登记角色应返回 None")
+
+
+def test_null_generator_backend_does_not_fake_image() -> None:
+    from galgame_toolkit.assets import GenerateRequest, NullImageGeneratorBackend
+
+    backend = NullImageGeneratorBackend()
+    assert_true(backend.ping(), "占位后端应标记可用")
+    result = backend.generate(GenerateRequest(prompt="测试立绘"), "tests/generator_test")
+    assert_true(result.success is False, "占位后端不应伪造出图")
+    assert_true(result.output_path is None, "占位后端不应返回图片路径")
+    assert_true("pixel_generated" in result.meta, "结果应记录未生成像素")
+
+
+def test_comfy_txt2img_workflow_contains_required_nodes() -> None:
+    from galgame_toolkit.assets import ComfyUIProbe
+
+    probe = ComfyUIProbe(timeout=1.0)
+    workflow = probe.build_txt2img_workflow(
+        {"prompt": "anime girl", "negative_prompt": "blurry", "width": 512, "height": 768, "seed": 1, "steps": 20, "cfg": 7.0, "sampler": "euler"}
+    )
+    errors = probe.validate_txt2img_workflow(workflow)
+    assert_true(errors == [], f"文生图工作流节点应齐全: {errors}")
+    node_classes = {node.get("class_type") for node in workflow.values()}
+    for required in {"CheckpointLoaderSimple", "CLIPTextEncode", "KSampler", "VAEDecode", "SaveImage"}:
+        assert_true(required in node_classes, f"缺少 {required} 节点")
+
+
+def test_generate_request_carries_reference_images() -> None:
+    from galgame_toolkit.assets import GenerateRequest
+
+    default = GenerateRequest(prompt="基础立绘")
+    assert_true(default.reference_images == (), "默认不应带参考图")
+    assert_true(default.image_strength == 0.7, "默认重绘强度应为 0.7")
+
+    request = GenerateRequest(
+        prompt="参考角色立绘",
+        reference_images=("ref_main.png", "ref_outfit.png"),
+        image_strength=0.5,
+    )
+    data = request.to_dict()
+    assert_true(data["reference_images"] == ["ref_main.png", "ref_outfit.png"], "序列化应保留参考图路径")
+    assert_true(data["image_strength"] == 0.5, "序列化应保留重绘强度")
+
+
+def test_comfy_img2img_workflow_loads_reference_and_encodes() -> None:
+    from galgame_toolkit.assets import ComfyUIProbe
+
+    probe = ComfyUIProbe(timeout=1.0)
+    payload = {
+        "prompt": "anime girl",
+        "negative_prompt": "blurry",
+        "width": 512,
+        "height": 768,
+        "seed": 1,
+        "steps": 20,
+        "cfg": 7.0,
+        "sampler": "euler",
+        "image_strength": 0.5,
+    }
+    uploaded = {"filename": "ref_main.png", "subfolder": "", "type": "input"}
+    workflow = probe.build_img2img_workflow(payload, uploaded)
+    errors = probe.validate_img2img_workflow(workflow)
+    assert_true(errors == [], f"图生图工作流节点应齐全: {errors}")
+
+    node_classes = {node.get("class_type") for node in workflow.values()}
+    for required in {"LoadImage", "VAEEncode", "KSampler", "VAEDecode", "SaveImage"}:
+        assert_true(required in node_classes, f"缺少 {required} 节点")
+
+    sampler = next(node for node in workflow.values() if node.get("class_type") == "KSampler")
+    assert_true(sampler["inputs"]["denoise"] == 0.5, "KSampler 应使用请求的重绘强度")
+    loader = next(node for node in workflow.values() if node.get("class_type") == "LoadImage")
+    assert_true(loader["inputs"]["image"] == "ref_main.png", "LoadImage 应引用已上传参考图")
+
+
+def test_nano_banana_payload_embeds_reference_images() -> None:
+    import base64
+
+    from galgame_toolkit.assets import GenerateRequest, NanoBananaGeneratorBackend
+
+    with tempfile.TemporaryDirectory() as directory:
+        ref_path = Path(directory) / "ref_main.png"
+        ref_bytes = create_minimal_png()
+        ref_path.write_bytes(ref_bytes)
+
+        backend = NanoBananaGeneratorBackend(api_key="dummy")
+        request = GenerateRequest(
+            prompt="参考角色立绘",
+            reference_images=[str(ref_path)],
+            image_strength=0.6,
+        )
+        payload = backend._build_payload(request, [str(ref_path)])
+
+        parts = payload["contents"][0]["parts"]
+        assert_true(len(parts) == 2, "文本部分外加一张参考图")
+        inline = parts[1].get("inlineData", {})
+        assert_true(inline.get("mimeType", "").startswith("image/"), "参考图应带图片 mime")
+        decoded = base64.b64decode(inline["data"])
+        assert_true(decoded == ref_bytes, "内嵌图片字节应与参考图一致")
+        config = payload["generationConfig"]
+        assert_true(config["width"] == 1024 and config["height"] == 1536, "配置应透传尺寸")
+        assert_true("x-goog-api-key" not in payload, "请求体不应携带凭证字段")
+
+
+def test_toolbox_generate_artwork_passes_reference_images() -> None:
+    import galgame_toolkit.toolbox.service as service_module
+    from galgame_toolkit.assets.art.generator import GenerateResult
+    from galgame_toolkit.toolbox import generate_artwork
+
+    captured: dict = {}
+
+    class _FakeBackend:
+        key = "null"
+
+        def generate(self, request, output_dir):
+            captured["request"] = request
+            return GenerateResult(output_path=None, backend_key="null", success=False)
+
+    original = service_module.create_generator_backend
+    service_module.create_generator_backend = lambda *a, **k: _FakeBackend()
+    try:
+        result = generate_artwork(
+            "测试提示词",
+            "tests/generator_test",
+            backend_key="null",
+            reference_images=["ref_main.png"],
+            image_strength=0.6,
+        )
+    finally:
+        service_module.create_generator_backend = original
+
+    request = captured.get("request")
+    assert_true(request is not None, "服务层应构造生成请求")
+    assert_true(request.reference_images == ("ref_main.png",), "参考图应透传到请求")
+    assert_true(request.image_strength == 0.6, "重绘强度应透传到请求")
+    assert_true(result.success is False, "空后端生成应标记失败")
+
+
+def test_generate_request_serializes_optional_nodes() -> None:
+    from galgame_toolkit.assets import GenerateRequest
+
+    request = GenerateRequest(
+        prompt="带可选节点的立绘",
+        lora="character.safetensors",
+        lora_strength_model=0.85,
+        lora_strength_clip=0.9,
+        controlnet_name="controlline.safetensors",
+        controlnet_image="cn_line.png",
+        controlnet_strength=0.7,
+        controlnet_mode="prompt",
+        mask_image="mask.png",
+        inpaint_grow_mask=6,
+        upscale_model="upscale2x.pth",
+        upscale_scale=2.5,
+    )
+    data = request.to_dict()
+    assert_true(data["lora"] == "character.safetensors", "LoRA 名应序列化")
+    assert_true(data["lora_strength_model"] == 0.85 and data["lora_strength_clip"] == 0.9, "LoRA 强度应序列化")
+    assert_true(data["controlnet_name"] == "controlline.safetensors", "ControlNet 模型名应序列化")
+    assert_true(data["controlnet_image"] == "cn_line.png", "ControlNet 控制图应序列化")
+    assert_true(data["controlnet_strength"] == 0.7 and data["controlnet_mode"] == "prompt", "ControlNet 强度/模式应序列化")
+    assert_true(data["mask_image"] == "mask.png" and data["inpaint_grow_mask"] == 6, "Inpaint 蒙版与膨胀应序列化")
+    assert_true(data["upscale_model"] == "upscale2x.pth" and data["upscale_scale"] == 2.5, "放大模型与倍数应序列化")
+
+
+def _nodes_of_type(workflow: dict[str, object], class_type: str) -> list[dict[str, object]]:
+    return [node for node in workflow.values() if isinstance(node, dict) and node.get("class_type") == class_type]
+
+
+def test_comfy_txt2img_attaches_lora() -> None:
+    from galgame_toolkit.assets import ComfyUIProbe
+
+    probe = ComfyUIProbe(timeout=1.0)
+    payload = {
+        "prompt": "anime girl",
+        "lora": "character.safetensors",
+        "lora_strength_model": 0.85,
+        "lora_strength_clip": 0.9,
+        "width": 512,
+        "height": 768,
+        "seed": 1,
+    }
+    workflow = probe.build_txt2img_workflow(payload)
+    errors = probe.validate_txt2img_workflow(workflow)
+    assert_true(errors == [], f"文生图 + LoRA 工作流应校验通过: {errors}")
+
+    lora = _nodes_of_type(workflow, "LoraLoader")
+    assert_true(len(lora) == 1, "应接入一个 LoraLoader 节点")
+    assert_true(lora[0]["inputs"]["lora_name"] == "character.safetensors", "LoRA 名应透传")
+    assert_true(lora[0]["inputs"]["strength_model"] == 0.85, "LoRA model 强度应透传")
+    assert_true(lora[0]["inputs"]["strength_clip"] == 0.9, "LoRA clip 强度应透传")
+
+    sampler = _nodes_of_type(workflow, "KSampler")[0]
+    assert_true(sampler["inputs"]["model"] == ["8", 0], "KSampler 模型应接 LoraLoader 输出")
+
+
+def test_comfy_workflow_attaches_controlnet() -> None:
+    from galgame_toolkit.assets import ComfyUIProbe
+
+    probe = ComfyUIProbe(timeout=1.0)
+    payload = {
+        "prompt": "line art girl",
+        "controlnet_name": "controlline.safetensors",
+        "controlnet_strength": 0.7,
+        "controlnet_mode": "prompt",
+        "controlnet_image_uploaded": {"filename": "cn_line.png", "subfolder": "", "type": "input"},
+        "width": 512,
+        "height": 768,
+        "seed": 1,
+    }
+    workflow = probe.build_txt2img_workflow(payload)
+    errors = probe.validate_txt2img_workflow(workflow)
+    assert_true(errors == [], f"文生图 + ControlNet 工作流应校验通过: {errors}")
+
+    loader = _nodes_of_type(workflow, "LoadControlNetModel")
+    assert_true(len(loader) == 1, "应接入 LoadControlNetModel 节点")
+    apply = _nodes_of_type(workflow, "ControlNetApplyAdvanced")
+    assert_true(len(apply) == 1, "应接入 ControlNetApplyAdvanced 节点")
+    assert_true(apply[0]["inputs"]["control_net"] == ["9", 0], "ControlNet 条件应接模型输出")
+    assert_true(apply[0]["inputs"]["strength"] == 0.7, "ControlNet 强度应透传")
+    assert_true(apply[0]["inputs"]["control_mode"] == "prompt", "ControlNet 模式应透传")
+
+    sampler = _nodes_of_type(workflow, "KSampler")[0]
+    assert_true(sampler["inputs"]["positive"] == ["10", 0], "正向条件应接 ControlNet 输出")
+    assert_true(sampler["inputs"]["negative"] == ["10", 1], "负向条件应接 ControlNet 输出")
+
+
+def test_comfy_controlnet_without_image_falls_back_to_plain() -> None:
+    from galgame_toolkit.assets import ComfyUIProbe
+
+    probe = ComfyUIProbe(timeout=1.0)
+    payload = {
+        "prompt": "line art girl",
+        "controlnet_name": "controlline.safetensors",
+        "width": 512,
+        "height": 768,
+        "seed": 1,
+    }
+    workflow = probe.build_txt2img_workflow(payload)
+    errors = probe.validate_txt2img_workflow(workflow)
+    assert_true(errors == [], "缺控制图的文生图工作流仍应校验通过: " + str(errors))
+
+    assert_true(_nodes_of_type(workflow, "LoadControlNetModel") == [], "缺控制图时不应接 ControlNet 模型节点")
+    assert_true(_nodes_of_type(workflow, "ControlNetApplyAdvanced") == [], "缺控制图时不应接 ControlNet 条件节点")
+    sampler = _nodes_of_type(workflow, "KSampler")[0]
+    assert_true(sampler["inputs"]["positive"] == ["2", 0], "正向条件应接回文本编码输出")
+    assert_true(sampler["inputs"]["negative"] == ["3", 1], "负向条件应接回文本编码输出")
+
+
+def test_comfy_img2img_inpaint_uses_mask_encoder() -> None:
+    from galgame_toolkit.assets import ComfyUIProbe
+
+    probe = ComfyUIProbe(timeout=1.0)
+    payload = {"prompt": "repaint face", "inpaint_grow_mask": 6, "image_strength": 0.6}
+    uploaded = {"filename": "ref.png", "subfolder": "", "type": "input"}
+    uploaded_mask = {"filename": "mask.png", "subfolder": "", "type": "input"}
+    workflow = probe.build_img2img_workflow(payload, uploaded, uploaded_mask=uploaded_mask)
+    errors = probe.validate_img2img_workflow(workflow)
+    assert_true(errors == [], f"Inpaint 工作流应校验通过: {errors}")
+
+    encoders = _nodes_of_type(workflow, "VAEEncodeForInpaint")
+    assert_true(len(encoders) == 1, "Inpaint 应使用 VAEEncodeForInpaint 编码节点")
+    assert_true(encoders[0]["inputs"]["grow_mask_by"] == 6, "蒙版膨胀像素应透传")
+    assert_true(encoders[0]["inputs"]["mask"] == ["14", 1], "蒙版应接 mask LoadImage 输出")
+    assert_true(_nodes_of_type(workflow, "VAEEncode") == [], "Inpaint 分支不应再接普通 VAEEncode")
+
+
+def test_comfy_workflow_attaches_upscale() -> None:
+    from galgame_toolkit.assets import ComfyUIProbe
+
+    probe = ComfyUIProbe(timeout=1.0)
+    payload = {
+        "prompt": "upscaled girl",
+        "upscale_model": "upscale2x.pth",
+        "upscale_scale": 2.5,
+        "width": 512,
+        "height": 768,
+        "seed": 1,
+    }
+    workflow = probe.build_txt2img_workflow(payload)
+    errors = probe.validate_txt2img_workflow(workflow)
+    assert_true(errors == [], f"文生图 + Upscale 工作流应校验通过: {errors}")
+
+    loader = _nodes_of_type(workflow, "UpscaleModelLoader")
+    assert_true(len(loader) == 1, "应接入 UpscaleModelLoader 节点")
+    upscale = _nodes_of_type(workflow, "ImageUpscaleWithModel")
+    assert_true(len(upscale) == 1, "应接入 ImageUpscaleWithModel 节点")
+    assert_true(upscale[0]["inputs"]["upscale_model"] == ["12", 0], "放大节点应接放大模型输出")
+    assert_true(upscale[0]["inputs"]["upscale_by"] == 2.5, "放大倍数应透传")
+
+    save = _nodes_of_type(workflow, "SaveImage")[0]
+    assert_true(save["inputs"]["images"] == ["13", 0], "SaveImage 应接放大后输出")
+
+
+def test_toolbox_generate_artwork_passes_optional_nodes() -> None:
+    import galgame_toolkit.toolbox.service as service_module
+    from galgame_toolkit.assets.art.generator import GenerateResult
+    from galgame_toolkit.toolbox import generate_artwork
+
+    captured: dict = {}
+
+    class _FakeBackend:
+        key = "null"
+
+        def generate(self, request, output_dir):
+            captured["request"] = request
+            return GenerateResult(output_path=None, backend_key="null", success=False)
+
+    original = service_module.create_generator_backend
+    service_module.create_generator_backend = lambda *a, **k: _FakeBackend()
+    try:
+        generate_artwork(
+            "测试提示词",
+            "tests/generator_test",
+            backend_key="null",
+            lora="character.safetensors",
+            lora_strength_model=0.85,
+            lora_strength_clip=0.9,
+            controlnet_name="controlline.safetensors",
+            controlnet_image="cn_line.png",
+            controlnet_strength=0.7,
+            controlnet_mode="prompt",
+            mask_image="mask.png",
+            inpaint_grow_mask=6,
+            upscale_model="upscale2x.pth",
+            upscale_scale=2.5,
+        )
+    finally:
+        service_module.create_generator_backend = original
+
+    request = captured.get("request")
+    assert_true(request is not None, "服务层应构造生成请求")
+    assert_true(request.lora == "character.safetensors", "LoRA 应透传")
+    assert_true(request.lora_strength_model == 0.85 and request.lora_strength_clip == 0.9, "LoRA 强度应透传")
+    assert_true(request.controlnet_name == "controlline.safetensors", "ControlNet 模型应透传")
+    assert_true(request.controlnet_image == "cn_line.png", "ControlNet 控制图应透传")
+    assert_true(request.controlnet_strength == 0.7 and request.controlnet_mode == "prompt", "ControlNet 强度/模式应透传")
+    assert_true(request.mask_image == "mask.png" and request.inpaint_grow_mask == 6, "Inpaint 蒙版应透传")
+    assert_true(request.upscale_model == "upscale2x.pth" and request.upscale_scale == 2.5, "放大模型/倍数应透传")
+
+
+def test_toolbox_generate_artwork_null_backend() -> None:
+    from galgame_toolkit.toolbox import generate_artwork
+
+    result = generate_artwork(
+        "测试提示词",
+        "tests/generator_test",
+        backend_key="null",
+    )
+    assert_true(result.success is False, "空后端生成应标记失败")
+    assert_true(result.backend_key == "null", "后端标识应为 null")
+
+
+def test_nano_banana_backend_missing_credentials_degrades() -> None:
+    from galgame_toolkit.assets import GenerateRequest, NanoBananaGeneratorBackend
+
+    backend = NanoBananaGeneratorBackend(api_key="")
+    assert_true(backend.ping() is False, "未配置凭证时后端应标记不可用")
+
+    with tempfile.TemporaryDirectory() as directory:
+        result = backend.generate(GenerateRequest(prompt="测试立绘"), directory)
+        assert_true(result.success is False, "缺凭证不应伪造出图")
+        assert_true(result.output_path is None, "缺凭证不应返回图片路径")
+        assert_true(result.meta.get("pixel_generated") is False, "结果应记录未生成像素")
+        assert_true(any("凭证" in warning for warning in result.warnings), "警告应说明缺凭证")
+        pngs = list(Path(directory).glob("*.png"))
+        assert_true(pngs == [], "缺凭证时不应落盘占位 PNG")
+
+
+def test_nano_banana_profile_reports_source_and_contract() -> None:
+    from galgame_toolkit.assets import get_nano_banana_profile
+
+    profile = get_nano_banana_profile().to_dict()
+    assert_true(profile["generator_backend"] == "nano_banana", "画像应绑定 nano_banana 后端")
+    assert_true(profile["source_type"] == "remote_api", "应归类为在线 API 途径")
+    assert_true(profile["download_url"], "应给出官方接入文档来源")
+    assert_true(profile["risks"], "应列出外传/授权/未实测风险")
+    assert_true("output_dir" in profile["notes"] or "落盘" in profile["notes"], "画像应说明产物落盘契约")
+
+
+def test_toolbox_generator_backend_registry_and_catalog() -> None:
+    from galgame_toolkit.toolbox import (
+        create_generator_backend,
+        generator_backend_summary,
+        get_tool,
+    )
+
+    backend = create_generator_backend("nano_banana")
+    assert_true(backend.key == "nano_banana", "工厂应创建 nano_banana 后端")
+
+    summary = generator_backend_summary()
+    remote = {item["backend_key"] for item in summary.get("remote_api", [])}
+    assert_true("nano_banana" in remote, "在线途径应列出 nano_banana")
+
+    entry = get_tool("assets.nano_banana")
+    assert_true(entry is not None and entry.shared_pipeline == "asset-pipeline", "Nano Banana 工具应归属素材流水线")
+    assert_true("backend_key='nano_banana'" in entry.python_call, "调用应选择 nano_banana 后端")
+
+    list_entry = get_tool("assets.generator_backends")
+    assert_true(list_entry is not None and list_entry.python_call.startswith("generator_backend_summary"), "应登记绘图后端清单工具")
+
+
+def test_typewriter_controller_advances_and_completes() -> None:
+    controller = TypewriterController(type_speed=0.01)
+    controller.show("雨夜旧书店")
+    controller.advance(2)
+    assert_true(controller.visible_text() == "雨夜", "打字机应按索引显示部分台词")
+    controller.complete()
+    assert_true(controller.state.complete, "完整显示后状态应标记完成")
+    assert_true(controller.visible_text() == "雨夜旧书店", "完整显示后应返回全文")
+
+
+def test_backend_profiles_list_popular_and_fallback_options() -> None:
+    profiles = list_backend_profiles()
+    keys = {profile.backend_key for profile in profiles}
+    assert_true("static_sprite" in keys, "静态差分后端应在适配表")
+    assert_true("live2d_py" in keys, "Live2D 后端应在适配表")
+    assert_true("spine" in keys, "Spine 后端应在适配表")
+    assert_true("ruic_avatar" in keys, "RuiC 适配项应在适配表")
+    summary = backend_selection_summary()
+    assert_true("热门 2D 可动" in summary, "热门类别应被汇总")
+    fallback = get_render_backend("frame_sequence")
+    assert_true(fallback is not None and fallback.category == "补充帧动画", "补充帧动画应可查询")
+
+
+def test_engine_snapshot_restores_state_and_settings() -> None:
+    script = load_script(Path(__file__).parent.parent / "examples" / "scripts" / "prologue.json")
+    engine = GalGameEngine(script)
+    engine.start("prologue_01")
+    engine.settings.text_speed = 0.12
+    snapshot = engine.snapshot()
+
+    restored = GalGameEngine(script)
+    restored.restore(snapshot)
+
+    assert_true(restored.state.current_node == "prologue_01", "快照应还原当前节点")
+    assert_true(restored.settings.text_speed == 0.12, "快照应还原设置")
+    assert_true(restored.typewriter.state.index == 0, "快照还原后打字机应回到未展开状态")
+    assert_true(len(restored.state.history) == 1, "快照应还原历史记录")
+
+
+def test_script_overview_lists_endings_variables_and_references() -> None:
+    script = load_script(Path(__file__).parent.parent / "examples" / "scripts" / "prologue.json")
+    overview = ScriptOverviewBuilder().build(script, start_node="prologue_01")
+
+    assert_true(overview.total_nodes == len(script.nodes), "概览节点数应与脚本一致")
+    assert_true(any(node_id == "prologue_04" for node_id in overview.end_nodes), "结局节点应进入概览")
+    assert_true("player_name" in overview.variables_used, "模板变量应被识别")
+    assert_true(any(item["character_id"] == "luna" for item in overview.referenced_characters), "角色引用应被汇总")
+    assert_true("school_gate" in overview.referenced_backgrounds, "背景引用应被汇总")
+    assert_true("memory_bridge" in overview.referenced_cg, "CG 引用应被汇总")
+
+
+def test_tool_catalog_groups_shared_pipelines_and_cli_mapping() -> None:
+    catalog = tool_catalog()
+    assert_true("story" in catalog["groups"], "剧情工具组应在目录中")
+    assert_true("assets" in catalog["groups"], "素材工具组应在目录中")
+    assert_true("rig" in catalog["groups"], "绑定工具组应在目录中")
+    assert_true("render" in catalog["groups"], "渲染工具组应在目录中")
+
+    story_tools = catalog["shared_pipelines"]["script-pipeline"]
+    assert_true("story.validate" in story_tools, "校验应属于同一脚本流水线")
+    assert_true("story.overview" in story_tools, "概览应复用同一脚本对象")
+    assert_true("resources" in catalog["cli_map"], "resources 命令应映射到脚本资源工具")
+
+    entry = get_tool("story.analyze")
+    assert_true(entry is not None and entry.shared_pipeline == "script-pipeline", "分析工具应归属脚本流水线")
+    assert_true(shared_pipeline("rig.validate") == "rig-pipeline", "绑定校验应归属绑定流水线")
+
+    gen_entry = get_tool("assets.generate")
+    assert_true(gen_entry is not None and gen_entry.cli_command == "generate", "生图工具应映射 generate 命令")
+    probe_entry = get_tool("assets.comfy_generator_probe")
+    assert_true(probe_entry is not None and probe_entry.cli_command == "comfy-gen", "生图探测应映射 comfy-gen 命令")
+
+    ref_entry = get_tool("rig.build_reference")
+    assert_true(ref_entry is not None and ref_entry.shared_pipeline == "rig-pipeline", "参考工程流水线应归属绑定流水线")
+    assert_true(ref_entry.cli_command == "rig-build-reference", "参考工程流水线应映射对应 CLI 命令")
+    assert_true("build_reference_rig_project" in ref_entry.python_call, "高层入口应调用流水线包装函数")
+
+
+def test_comfy_probe_validates_offline_and_workflow_nodes() -> None:
+    offline_probe = ComfyUIProbe(base_url="http://127.0.0.1:59999", timeout=1)
+    offline = offline_probe.probe()
+    assert_true(not offline.reachable, "离线 ComfyUI 应标记不可达")
+    assert_true(offline.warnings, "离线结果应带连接警告")
+
+    workflow = {
+        "1": {"class_type": "LoadBackgroundRemovalModel", "inputs": {"bg_removal_name": "model.onnx"}},
+        "2": {"class_type": "RemoveBackground", "inputs": {"bg_removal_model": ["1", 0], "image": ["3", 0]}},
+        "3": {"class_type": "LoadImage", "inputs": {"image": "portrait.png"}},
+    }
+    errors = offline_probe.validate_workflow(workflow)
+    assert_true(errors == [], "合法本地背景移除工作流不应报错")
+
+    bad_workflow = {"1": {"class_type": "LoadImage", "inputs": {"image": "portrait.png"}}}
+    bad_errors = offline_probe.validate_workflow(bad_workflow)
+    assert_true(len(bad_errors) >= 1, "缺少抠图节点的工作流应报错")
+
+
+def test_matting_registry_supports_unattended_attended_and_fallback() -> None:
+    registry = MattingBackendRegistry()
+    profile_keys = {profile["key"] for profile in registry.profiles()}
+    assert_true({"comfyui", "rembg", "large_model", "online_api", "manual_mask", "null"} <= profile_keys, "应登记 ComfyUI、rembg、大模型、在线、人工和空后端")
+
+    local_profile = registry.profile("comfyui")
+    large_profile = registry.profile("large_model")
+    online_profile = registry.profile("online_api")
+    manual_profile = registry.profile("manual_mask")
+    assert_true(local_profile is not None and local_profile.participation == "unattended", "ComfyUI 应属于无人工自动途径")
+    assert_true(large_profile is not None and large_profile.participation == "unattended", "大模型应属于无人工自动途径")
+    assert_true(online_profile is not None and online_profile.participation == "unattended", "在线 API 应属于无人工自动途径")
+    assert_true(manual_profile is not None and manual_profile.participation == "attended", "人工蒙版应属于有人工参与途径")
+
+    offline_backend = ComfyUIBackend(base_url="http://127.0.0.1:59999", timeout=1)
+    registry._backends["comfyui"] = offline_backend
+    offline_rembg = RembgBackend()
+    offline_rembg.ping = lambda: False
+    registry._backends["rembg"] = offline_rembg
+    backend, selected, notes = registry.select(preferred="comfyui", allow_online=True, allow_manual=True)
+    assert_true(selected == "null", "ComfyUI 和 rembg 离线且占位途径未接入时应降级到空后端")
+    assert_true(any("comfyui: 不可用" in note for note in notes), "降级说明应记录本地 ComfyUI 后端不可用")
+    assert_true(any("rembg: 不可用" in note for note in notes), "降级说明应记录本地 rembg 后端不可用")
+    assert_true(isinstance(backend, NullMattingBackend), "降级后端应为空后端")
+
+    unattended_backend, unattended_selected, unattended_notes = registry.select(participation="unattended")
+    assert_true(unattended_selected == "null", "只选自动途径时占位后端未接入应回退空后端")
+    assert_true(any("manual_mask: 不属于 unattended" in note for note in unattended_notes), "人工途径不应进入自动途径候选")
+
+    offline_result = registry.inspect("portrait.png", CharacterArtSpec(character_id="x", name="x"), allow_online=False, allow_manual=False)
+    assert_true(offline_result.meta["selected_backend"] == "null", "关闭在线和人工后应回退空后端")
+    assert_true(offline_result.needs_review, "不可用后端应提示复查")
+
+    rembg = RembgBackend()
+    rembg.ping = lambda: False
+    rembg_result = rembg.segment("portrait.png", CharacterArtSpec(character_id="x", name="x"))
+    assert_true(rembg_result.backend_key == "rembg", "rembg 结果应记录后端 key")
+    assert_true(rembg_result.meta["pixel_processed"] is False, "rembg 未安装时不应标记已处理像素")
+    assert_true(rembg_result.warnings, "rembg 后端应给出依赖或接入状态提示")
+
+
+def test_comfy_backend_reports_offline_before_real_workflow() -> None:
+    spec = CharacterArtSpec(character_id="luna", name="露娜", body_range="full_body", pose="standing")
+    offline_backend = ComfyUIBackend(base_url="http://127.0.0.1:59999", timeout=1)
+    offline_result = offline_backend.segment("examples/assets/characters/luna/smile.png", spec)
+    assert_true(not offline_backend.ping(), "未启动的 ComfyUI 不应探测成功")
+    assert_true(offline_result.meta["reachable"] is False, "不可达结果应记录连接状态")
+    assert_true(offline_result.meta["pixel_processed"] is False, "不可达后端不应标记已处理像素")
+    assert_true(offline_result.needs_review, "后端不可达时应标记复查")
+
+
+def test_large_model_matting_backend_reports_endpoint_status() -> None:
+    spec = CharacterArtSpec(character_id="luna", name="露娜", body_range="full_body", pose="standing")
+
+    missing = LargeModelMattingBackend()
+    missing_result = missing.segment("portrait.png", spec)
+    assert_true(not missing.ping(), "未配置 endpoint 的大模型后端不应探测成功")
+    assert_true(missing_result.meta["reachable"] is False, "未配置 endpoint 应记录不可达")
+    assert_true(missing_result.meta["pixel_processed"] is False, "未配置 endpoint 不应标记已处理像素")
+    assert_true(missing_result.needs_review, "不可达后端应提示复查")
+
+    configured = LargeModelMattingBackend(endpoint="https://example.invalid/v1/segment", model="vision-demo")
+    configured_result = configured.segment("portrait.png", spec)
+    assert_true(configured.ping(), "配置 endpoint 的大模型后端应标记可达")
+    assert_true(configured_result.meta["reachable"] is True, "已配置 endpoint 应记录可达")
+    assert_true(configured_result.meta["pixel_processed"] is False, "真实请求未接入前不应标记已处理像素")
+    assert_true(configured_result.meta["model"] == "vision-demo", "结果应记录模型名称")
+
+
+def test_vision_adapters_classify_sources_and_backends() -> None:
+    adapters = list_vision_adapters()
+    assert_true(len(adapters) >= 5, "应登记原生视觉、ComfyUI 插件、本地模型、远程 API 和人工蒙版适配器")
+
+    native = get_vision_adapter("native_vision_runtime")
+    plugin = get_vision_adapter("comfyui_vision_plugin")
+    local = get_vision_adapter("local_onnx_segment")
+    remote = get_vision_adapter("remote_vision_api")
+    manual = get_vision_adapter("manual_mask_review")
+
+    assert_true(native is not None and native.matting_backend == "large_model", "原生视觉模型应映射大模型后端")
+    assert_true(plugin is not None and plugin.matting_backend == "comfyui", "ComfyUI 视觉插件应映射 ComfyUI 后端")
+    assert_true(local is not None and local.matting_backend == "rembg", "本地 ONNX 模型应映射 rembg 后端")
+    assert_true(remote is not None and remote.matting_backend == "online_api", "远程 API 应映射在线后端")
+    assert_true(manual is not None and manual.matting_backend == "manual_mask", "人工蒙版应映射人工后端")
+    assert_true(native.unattended and local.unattended and remote.unattended, "自动途径适配器应标记无人参与")
+    assert_true(manual.unattended is False, "人工途径适配器不应标记无人参与")
+    assert_true(plugin.install_dir.endswith("custom_nodes"), "ComfyUI 插件安装目录应指向 custom_nodes")
+
+
+def test_null_matting_backend_reports_body_risk() -> None:
+    spec = CharacterArtSpec(character_id="luna", name="露娜", body_range="full_body", pose="standing")
+    null_backend = NullMattingBackend()
+    null_result = null_backend.segment("examples/assets/characters/luna/smile.png", spec)
+    assert_true(null_backend.ping(), "空后端应标记可用")
+    assert_true(null_result.backend_key == "null", "空后端结果应记录后端 key")
+    assert_true(null_result.needs_review, "全身素材应提示复查身体风险")
+
+
+def test_comfy_workflow_builder_contains_required_nodes() -> None:
+    probe = ComfyUIProbe(base_url="http://127.0.0.1:59999", timeout=1)
+    uploaded = {"filename": "demo.png", "subfolder": "", "type": "input"}
+    workflow = probe.build_removal_workflow(uploaded, "birefnet.safetensors")
+    errors = probe.validate_workflow(workflow)
+    assert_true(errors == [], f"构造的本地分割工作流应通过节点校验：{errors}")
+    node_classes = {node["class_type"] for node in workflow.values()}
+    assert_true("LoadBackgroundRemovalModel" in node_classes, "工作流应包含模型加载节点")
+    assert_true("RemoveBackground" in node_classes, "工作流应包含背景移除节点")
+    assert_true("SaveImage" in node_classes, "工作流应包含输出保存节点")
+
+
+def test_resource_bundle_describe_and_art_specs() -> None:
+    bundle = load_manifest(Path(__file__).parent.parent / "examples" / "manifest.json")
+    description = bundle.describe()
+    specs = bundle.art_specs()
+
+    assert_true("luna" in description["characters"], "资源描述应列出角色")
+    assert_true("school_gate" in description["backgrounds"], "资源描述应列出背景")
+    assert_true("memory_bridge" in description["cg"], "资源描述应列出 CG")
+    assert_true(specs["characters"]["luna"]["model_format"] == "ruic", "角色规格应带模型格式")
+    assert_true("morning_bgm" in specs["audio"], "音频规格应被导出")
+
+
+def test_default_factories_build_standalone_objects() -> None:
+    config = GameConfig.default("测试游戏")
+    settings = SettingsState.default()
+    audio = AudioManager.default()
+    menu = MainMenu.default()
+
+    assert_true(config.title == "测试游戏", "默认配置应支持标题")
+    assert_true(settings.backlog_enabled is True, "默认设置应启用历史")
+    assert_true(audio.current_bgm is None, "默认音频应清空轨道")
+    assert_true(menu.selected_entry["id"] == "start", "默认菜单应选中首项")
+
+
+def test_resource_resolver_maps_registered_assets() -> None:
+    bundle = load_manifest(Path(__file__).parent.parent / "examples" / "manifest.json")
+    resolver = ResourceResolver(bundle)
+    background = resolver.background_path("school_gate")
+    character = resolver.character_portrait("luna", "smile")
+    cg = resolver.cg_path("memory_bridge")
+    ui = resolver.ui_path("dialogue_box")
+
+    assert_true(background is not None and background.exists(), "已登记背景应解析到本地路径")
+    assert_true(character is not None and character.exists(), "已登记角色表情应解析到本地路径")
+    assert_true(cg is not None and not cg.exists(), "示例 CG 未落盘时应返回缺失路径")
+    assert_true(ui is not None and not ui.exists(), "示例 UI 未落盘时应返回缺失路径")
+    assert_true(resolver.ui_path("missing_ui") is None, "未登记 UI 应返回 None")
+
+
+def test_cli_validate_and_probe_commands() -> None:
+    from galgame_toolkit.cli import run
+
+    script_path = Path(__file__).parent.parent / "examples" / "scripts" / "prologue.json"
+    manifest_path = Path(__file__).parent.parent / "examples" / "manifest.json"
+
+    code = run(["validate", str(script_path)])
+    assert_true(code == 0, "CLI 校验示例剧本应返回 0")
+    code = run(["probe", str(manifest_path)])
+    assert_true(code == 1, "CLI 探测缺失素材应返回 1")
+
+    script_path = Path(__file__).parent.parent / "examples" / "scripts" / "prologue.json"
+    code = run(["resources", str(script_path)])
+    assert_true(code == 0, "CLI 资源清单入口应返回 0")
+
+
+def test_toolbox_high_level_calls_work() -> None:
+    script_path = Path(__file__).parent.parent / "examples" / "scripts" / "prologue.json"
+    manifest_path = Path(__file__).parent.parent / "examples" / "manifest.json"
+
+    script = load_script(script_path)
+    resources = load_resources(manifest_path)
+    report = validate_script(script)
+    analysis = analyze_script(script, start_node="prologue_01")
+    probe = probe_resources(resources)
+
+    assert_true(report.ok, "高层校验入口应通过示例脚本")
+    assert_true(analysis.total_nodes == len(script.nodes), "高层分析入口应统计节点数量")
+    assert_true("school_gate" in probe.existing_images, "已落盘背景应被高层探测识别")
+    assert_true(probe.missing_audio, "示例音频缺失应被高层探测识别")
+
+    novel_text = """
+第一章 雨夜来客
+林晚站在旧书店门口，少年撑着黑伞站在巷口。
+
+第二章 书页线索
+少年把泛黄的书递过来，林晚翻开书页。
+"""
+    result = adapt_novel(parse_novel_text(novel_text, "雨夜旧书店"))
+    adapted_report = validate_script(result.script)
+    assert_true(adapted_report.ok, "高层改编入口生成的脚本应通过校验")
+    assert_true(len(result.script.nodes) >= 3, "高层改编入口应生成可运行节点")
+
+
+def test_build_render_scene_collects_rig_poses() -> None:
+    from galgame_toolkit.toolbox import build_render_scene
+
+    script_path = Path(__file__).parent.parent / "examples" / "scripts" / "prologue.json"
+    manifest_path = Path(__file__).parent.parent / "examples" / "manifest.json"
+    script = load_script(script_path)
+    resources = load_resources(manifest_path)
+    engine = GalGameEngine(script=script, resources=resources)
+    engine.start("prologue_01")
+
+    scene = build_render_scene(engine)
+    assert_true(len(scene.characters) >= 1, "场景应收集角色")
+    character = scene.characters[0]
+    assert_true(character.rig_format == "ruic", "应识别 Rig 格式")
+    poses = character.extra.get("poses", [])
+    assert_true(len(poses) >= 1, "经后端闭环应回写部件姿态")
+    assert_true(poses[0].image_path is not None, "部件贴图应经资源根解析为可加载路径")
+
+
+def test_asset_probe_reports_missing_local_images() -> None:
+    bundle = load_manifest(Path(__file__).parent.parent / "examples" / "manifest.json")
+    report = AssetProbe(bundle).scan()
+
+    assert_true(not report.ok, "示例素材未全部落盘时探测报告应标记缺失")
+    assert_true("luna" in str(report.missing_images), "应报告缺失的角色图片")
+    assert_true("classroom" in str(report.missing_images), "应报告缺失的背景图片")
+    assert_true("cg:memory_bridge" in str(report.missing_images), "应报告缺失的 CG 图片")
+    assert_true("ui:dialogue_box" in str(report.missing_images), "应报告缺失的对话框底图")
+    assert_true("ui:dialogue_border" in str(report.missing_images), "应报告缺失的对话框边框")
+    assert_true("ui:name_box" in str(report.missing_images), "应报告缺失的名字框")
+    assert_true("ui:choice_button" in str(report.missing_images), "应报告缺失的选项按钮")
+    assert_true("school_gate" in str(report.existing_images), "已生成的背景 PNG 应被识别")
+    assert_true("morning_bgm" in str(report.missing_audio), "应报告示例音频文件缺失")
+
+    with tempfile.TemporaryDirectory() as directory:
+        manifest_path = Path(directory) / "manifest.json"
+        (Path(directory) / "characters").mkdir()
+        (Path(directory) / "backgrounds").mkdir()
+        (Path(directory) / "ui").mkdir()
+        (Path(directory) / "characters" / "demo.png").write_bytes(create_minimal_png())
+        (Path(directory) / "backgrounds" / "demo.png").write_bytes(create_minimal_png())
+        (Path(directory) / "ui" / "dialogue.png").write_bytes(create_minimal_png())
+        bundle_json = {
+            "asset_root": directory,
+            "characters": {
+                "demo": {
+                    "name": "Demo",
+                    "portraits": {"neutral": "characters/demo.png"},
+                    "outfits": {"default": "characters/demo.png"},
+                }
+            },
+            "backgrounds": {"demo_bg": {"path": "backgrounds/demo.png"}},
+            "ui": {"dialogue": {"path": "ui/dialogue.png", "kind": "dialogue_box"}},
+            "audio": {},
+        }
+        manifest_path.write_text(json.dumps(bundle_json), encoding="utf-8")
+        local_bundle = load_manifest(manifest_path)
+        local_report = AssetProbe(local_bundle).scan()
+        assert_true(local_report.ok, "本地图片存在且有效时探测报告应通过")
+        assert_true(len(local_report.existing_images) == 4, "应统计到角色表情、服装、背景和 UI 图片")
+        assert_true(local_report.invalid_images == [], "有效 PNG 不应被标记无效")
+
+
+def main() -> None:
+    tests = [
+        test_variable_condition_operators_and_groups,
+        test_variable_expression_supports_free_form_conditions,
+        test_variable_usage_report_distinguishes_read_write,
+        test_variable_report_detects_type_conflicts,
+        test_condition_report_detects_constant_and_semantic_rules,
+        test_null_generator_backend_does_not_fake_image,
+        test_comfy_txt2img_workflow_contains_required_nodes,
+        test_generate_request_carries_reference_images,
+        test_comfy_img2img_workflow_loads_reference_and_encodes,
+        test_nano_banana_payload_embeds_reference_images,
+        test_toolbox_generate_artwork_passes_reference_images,
+        test_generate_request_serializes_optional_nodes,
+        test_comfy_txt2img_attaches_lora,
+        test_comfy_workflow_attaches_controlnet,
+        test_comfy_controlnet_without_image_falls_back_to_plain,
+        test_comfy_img2img_inpaint_uses_mask_encoder,
+        test_comfy_workflow_attaches_upscale,
+        test_toolbox_generate_artwork_passes_optional_nodes,
+        test_toolbox_generate_artwork_null_backend,
+        test_nano_banana_backend_missing_credentials_degrades,
+        test_nano_banana_profile_reports_source_and_contract,
+        test_toolbox_generator_backend_registry_and_catalog,
+        test_script_initial_state_seeded_into_engine,
+        test_choice_conditions_hide_unavailable_branches,
+        test_node_condition_fallback_node_is_used,
+        test_constant_expression_condition_detected,
+        test_validator_reports_fallback_and_choice_condition,
+        test_validator,
+        test_empty_script_rejected_by_validator,
+        test_script_rejects_unknown_and_missing_field,
+        test_script_rejects_wrong_field_type,
+        test_validator_detects_cycle,
+        test_catalog_cli_map_has_no_conflict,
+        test_analyzer,
+        test_text_interpolation,
+        test_engine_choice_and_render,
+        test_missing_node,
+        test_save_index,
+        test_engine_save_load,
+        test_rollback_manager,
+        test_history_viewer,
+        test_variable_dictionary,
+        test_audio_manager_tracks_tracks_and_volume,
+        test_event_rule_engine,
+        test_manifest_load,
+        test_settings_round_trip,
+        test_art_spec_and_pipeline,
+        test_border_policy_preserves_body,
+        test_novel_adapter_builds_runnable_script,
+        test_novel_adapter_emits_art_requests_and_quiz_structure,
+        test_placeholder_story_adapter_keeps_interface,
+        test_render_loop_collects_scene_without_window,
+        test_dialogue_box_scene_maps_settings_assets,
+        test_input_event_dispatches_choice_and_advance,
+        test_render_loop_processes_event,
+        test_keyboard_navigates_choices_and_confirms,
+        test_blank_click_completes_text_then_holds,
+        test_rollback_on_right_click_and_escape,
+        test_main_menu_dispatches_input_event,
+        test_script_resource_collector_lists_references,
+        test_resource_consistency_distinguishes_missing_unused_and_files,
+        test_engine_inserts_cg_layer_from_resources,
+        test_main_menu_navigates_entries,
+        test_settings_round_trip_preserves_ui_paths,
+        test_rig_project_validates_parts_and_motion,
+        test_rig_pose_evaluator_interpolates_and_accumulates,
+        test_motion_player_loops_stops_and_rejects_unknown,
+        test_rig2d_backend_loads_applies_expression_and_unloads,
+        test_resolver_resolves_rig_part_image_and_preset,
+        test_rig2d_backend_applies_preset_outfit_and_transparency,
+        test_rig_model_round_trip_extended_fields,
+        test_spring1d_settles_without_divergence,
+        test_runtime_state_clamp_lerp_and_face_roundtrip,
+        test_blink_controller_closes_then_opens,
+        test_blink_default_rng_runs_full_cycle,
+        test_extract_primitives_key_diff_crop_bleed,
+        test_extract_manifest_conversion_round_trip,
+        test_rig_backend_applies_extra_state_and_linked_layers,
+        test_linked_layers_blend_across_close_threshold,
+        test_head_pose_derives_runtime_head_state,
+        test_wink_closes_single_eye_independently,
+        test_extract_diff_feature_accepts_float01_and_validates_shape,
+        test_interior_mask_preserves_features_on_seamed_sheet,
+        test_mouth_fallback_reports_missing_link_warning,
+        test_extract_project_builds_manifest_from_sheets,
+        test_backend_registry_maps_rig_and_fallback_formats,
+        test_scene_choices_carry_selected_index,
+        test_portrait_resolver_prefers_outfit_expression_combo,
+        test_typewriter_controller_advances_and_completes,
+        test_typewriter_serializes_and_restores_partial_text,
+        test_backend_profiles_list_popular_and_fallback_options,
+        test_engine_snapshot_restores_state_and_settings,
+        test_script_overview_lists_endings_variables_and_references,
+        test_resource_bundle_describe_and_art_specs,
+        test_default_factories_build_standalone_objects,
+        test_resource_resolver_maps_registered_assets,
+        test_cli_validate_and_probe_commands,
+        test_toolbox_high_level_calls_work,
+        test_build_render_scene_collects_rig_poses,
+        test_asset_probe_reports_missing_local_images,
+        test_tool_catalog_groups_shared_pipelines_and_cli_mapping,
+        test_vision_adapters_classify_sources_and_backends,
+        test_large_model_matting_backend_reports_endpoint_status,
+        test_null_matting_backend_reports_body_risk,
+        test_comfy_workflow_builder_contains_required_nodes,
+        test_comfy_backend_reports_offline_before_real_workflow,
+        test_matting_registry_supports_unattended_attended_and_fallback,
+        test_comfy_probe_validates_offline_and_workflow_nodes,
+        test_eye_components_split_into_four_layers,
+        test_mouth_drawing_pout_and_surprised,
+        test_clean_brow_ink_replaces_ink_color,
+        test_expression_presets_map_to_runtime_state,
+        test_motion_presets_curve_and_spring_targets,
+        test_runtime_state_approach_converges_to_target,
+        test_reference_pipeline_layers_and_anchors,
+        test_rig_backend_pout_surp_weights_and_gaze_offset,
+        test_idle_drift_breath_and_body_follow,
+        test_thinking_drifts_gaze_and_ahoge,
+        test_single_motion_auto_stops_after_duration,
+        test_spring_excited_by_head_velocity,
+    ]
+    for test in tests:
+        test()
+        if test.__name__ in SKIPPED:
+            print(f"[SKIP] {test.__name__}（可选依赖缺失）")
+        else:
+            print(f"[PASS] {test.__name__}")
+    skipped = len(SKIPPED)
+    print(f"\n全部 {len(tests)} 项测试完成，通过 {len(tests) - skipped} 项，跳过 {skipped} 项。")
+
+
+if __name__ == "__main__":
+    main()

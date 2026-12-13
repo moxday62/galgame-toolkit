@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "galgame-toolkit"
+version = "0.11.0"
+description = "面向 AI 剧情生成与视觉小说开发的 Python 工具库"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "galgame-toolkit" }]
+dependencies = []
+
+[project.optional-dependencies]
+preview = ["pygame>=2.5"]
+image = ["Pillow>=10.0", "numpy>=1.24"]
+matting = ["rembg>=2.0"]
+
+[project.scripts]
+galgame-toolkit = "galgame_toolkit.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["galgame_toolkit*"]

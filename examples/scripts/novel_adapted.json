@@ -1,0 +1,459 @@
+{
+  "outline": {
+    "title": "sample_novel",
+    "source_document": "examples/novel/sample_novel.txt",
+    "notes": [
+      "规则化抽取结果，角色姓名、关系和情节重点建议人工复核后再接入 LLM 扩写。"
+    ],
+    "characters": [
+      {
+        "character_id": "林晚",
+        "name": "林晚",
+        "role": "support",
+        "personality": [],
+        "relationships": [],
+        "dialogue_style": "自然日常",
+        "source_section_ids": [
+          "section_001",
+          "section_002",
+          "section_003"
+        ],
+        "notes": [
+          "规则抽取，需人工复核姓名与关系"
+        ]
+      },
+      {
+        "character_id": "少年",
+        "name": "少年",
+        "role": "deuteragonist",
+        "personality": [],
+        "relationships": [],
+        "dialogue_style": "自然日常",
+        "source_section_ids": [
+          "section_001",
+          "section_002",
+          "section_003"
+        ],
+        "notes": [
+          "规则抽取，需人工复核姓名与关系"
+        ]
+      }
+    ],
+    "scenes": [
+      {
+        "scene_id": "scene_001",
+        "name": "第一章 雨夜来客",
+        "atmosphere": "日常",
+        "source_section_ids": [
+          "section_001"
+        ],
+        "notes": []
+      },
+      {
+        "scene_id": "scene_002",
+        "name": "第二章 书页里的线索",
+        "atmosphere": "夜晚",
+        "source_section_ids": [
+          "section_002"
+        ],
+        "notes": []
+      },
+      {
+        "scene_id": "scene_003",
+        "name": "第三章 钟楼约定",
+        "atmosphere": "日常",
+        "source_section_ids": [
+          "section_003"
+        ],
+        "notes": []
+      }
+    ],
+    "plot_points": [
+      {
+        "point_id": "beat_001",
+        "title": "第一章 雨夜来客",
+        "summary": "林晚站在旧书店门口，雨水顺着屋檐落下来。她听见身后有人轻轻敲门，回头时，一位撑黑伞的少年站在巷口。 “你一直在找这本书吗？”少年把一本封皮泛黄的书递过来。林晚接过书，发现扉页上写…",
+        "section_id": "section_001",
+        "characters": [
+          "林晚",
+          "少年"
+        ],
+        "scene_id": "scene_001",
+        "beat_type": "chapter",
+        "tags": [
+          "source_based"
+        ]
+      },
+      {
+        "point_id": "beat_002",
+        "title": "第二章 书页里的线索",
+        "summary": "两人沿着雨夜长街往前走。少年说，这本书每隔一段时间就会回到不同的人手里，而每次拿到它的人，都会看见一段被遗忘的过去。 林晚翻开书页，夹在里面的旧地图指向城市边缘的钟楼。她停下来，…",
+        "section_id": "section_002",
+        "characters": [
+          "林晚",
+          "少年"
+        ],
+        "scene_id": "scene_002",
+        "beat_type": "chapter",
+        "tags": [
+          "source_based"
+        ]
+      },
+      {
+        "point_id": "beat_003",
+        "title": "第三章 钟楼约定",
+        "summary": "钟楼的钟声在雾里散开。林晚终于明白，少年并不是偶然出现，他一直在等能读懂这本书的人。 故事的序幕在这里收束：后续可以继续揭开书的来历、少年的身份，以及那些被时间留下的线索。",
+        "section_id": "section_003",
+        "characters": [
+          "林晚",
+          "少年"
+        ],
+        "scene_id": "scene_003",
+        "beat_type": "chapter",
+        "tags": [
+          "source_based"
+        ]
+      }
+    ]
+  },
+  "nodes": [
+    {
+      "id": "beat_001",
+      "speaker": "林晚",
+      "text": "林晚站在旧书店门口，雨水顺着屋檐落下来。她听见身后有人轻轻敲门，回头时，一位撑黑伞的少年站在巷口。 “你一直在找这本书吗？”少年把一本封皮泛黄的书递过来。林晚接过书，发现扉页上写…",
+      "background": "scene_001",
+      "character": {
+        "character_id": "林晚",
+        "position": "center",
+        "expression": "neutral",
+        "outfit": "default"
+      },
+      "characters": [],
+      "bgm": null,
+      "se": null,
+      "voice": null,
+      "choices": [
+        {
+          "text": "继续倾听林晚的解释",
+          "next": "beat_002",
+          "effects": {
+            "route_point": 1,
+            "flag": "route_林晚"
+          }
+        },
+        {
+          "text": "留意少年给出的线索",
+          "next": "beat_002",
+          "effects": {
+            "route_point": 1,
+            "flag": "route_少年"
+          }
+        }
+      ],
+      "next": null,
+      "conditions": [],
+      "effects": {},
+      "effects_before": {},
+      "effects_after": {},
+      "ending": null,
+      "tags": [
+        "source_based",
+        "adapted"
+      ],
+      "meta": {
+        "source_section": "section_001",
+        "source_title": "第一章 雨夜来客",
+        "beat_type": "chapter"
+      }
+    },
+    {
+      "id": "beat_002",
+      "speaker": "林晚",
+      "text": "两人沿着雨夜长街往前走。少年说，这本书每隔一段时间就会回到不同的人手里，而每次拿到它的人，都会看见一段被遗忘的过去。 林晚翻开书页，夹在里面的旧地图指向城市边缘的钟楼。她停下来，…",
+      "background": "scene_002",
+      "character": {
+        "character_id": "林晚",
+        "position": "center",
+        "expression": "neutral",
+        "outfit": "default"
+      },
+      "characters": [],
+      "bgm": null,
+      "se": null,
+      "voice": null,
+      "choices": [
+        {
+          "text": "继续倾听林晚的解释",
+          "next": "beat_003",
+          "effects": {
+            "route_point": 1,
+            "flag": "route_林晚"
+          }
+        },
+        {
+          "text": "留意少年给出的线索",
+          "next": "beat_003",
+          "effects": {
+            "route_point": 1,
+            "flag": "route_少年"
+          }
+        }
+      ],
+      "next": null,
+      "conditions": [],
+      "effects": {},
+      "effects_before": {},
+      "effects_after": {},
+      "ending": null,
+      "tags": [
+        "source_based",
+        "adapted"
+      ],
+      "meta": {
+        "source_section": "section_002",
+        "source_title": "第二章 书页里的线索",
+        "beat_type": "chapter"
+      }
+    },
+    {
+      "id": "beat_003",
+      "speaker": "林晚",
+      "text": "钟楼的钟声在雾里散开。林晚终于明白，少年并不是偶然出现，他一直在等能读懂这本书的人。 故事的序幕在这里收束：后续可以继续揭开书的来历、少年的身份，以及那些被时间留下的线索。",
+      "background": "scene_003",
+      "character": {
+        "character_id": "林晚",
+        "position": "center",
+        "expression": "neutral",
+        "outfit": "default"
+      },
+      "characters": [],
+      "bgm": null,
+      "se": null,
+      "voice": null,
+      "choices": [],
+      "next": "ending",
+      "conditions": [],
+      "effects": {},
+      "effects_before": {},
+      "effects_after": {},
+      "ending": null,
+      "tags": [
+        "source_based",
+        "adapted"
+      ],
+      "meta": {
+        "source_section": "section_003",
+        "source_title": "第三章 钟楼约定",
+        "beat_type": "chapter"
+      }
+    },
+    {
+      "id": "ending",
+      "speaker": "系统",
+      "text": "《sample_novel》序幕改编完成。后续可以继续扩充路线、CG 和分支。",
+      "background": null,
+      "character": null,
+      "characters": [],
+      "bgm": null,
+      "se": null,
+      "voice": null,
+      "choices": [],
+      "next": null,
+      "conditions": [],
+      "effects": {},
+      "effects_before": {},
+      "effects_after": {},
+      "ending": "novel_prologue_clear",
+      "tags": [
+        "adapted",
+        "ending"
+      ],
+      "meta": {
+        "source_document": "examples/novel/sample_novel.txt"
+      }
+    }
+  ],
+  "asset_manifest": {
+    "characters": {
+      "林晚": {
+        "name": "林晚",
+        "default_expression": "neutral",
+        "default_outfit": "default",
+        "portraits": {
+          "neutral": "characters/林晚/neutral.png"
+        },
+        "outfits": {
+          "default": "characters/林晚/default.png"
+        }
+      },
+      "少年": {
+        "name": "少年",
+        "default_expression": "neutral",
+        "default_outfit": "default",
+        "portraits": {
+          "neutral": "characters/少年/neutral.png"
+        },
+        "outfits": {
+          "default": "characters/少年/default.png"
+        }
+      }
+    },
+    "backgrounds": {
+      "scene_001": {
+        "path": "backgrounds/scene_001.png",
+        "overlay_color": null
+      },
+      "scene_002": {
+        "path": "backgrounds/scene_002.png",
+        "overlay_color": null
+      },
+      "scene_003": {
+        "path": "backgrounds/scene_003.png",
+        "overlay_color": null
+      }
+    },
+    "audio": {}
+  },
+  "art_requests": [
+    {
+      "node_id": "beat_001",
+      "characters": [
+        {
+          "character_id": "林晚",
+          "name": "林晚",
+          "expression": "neutral",
+          "outfit": "default",
+          "pose": "standing",
+          "position": "center",
+          "required_expressions": [
+            "neutral"
+          ],
+          "required_outfits": [
+            "default"
+          ],
+          "body_range": "upper_body",
+          "critical_regions": [
+            "hair",
+            "arms"
+          ],
+          "notes": [
+            "规则化原型生成，差分与服装需美术复核"
+          ]
+        }
+      ],
+      "background": {
+        "scene_id": "scene_001",
+        "name": "第一章 雨夜来客",
+        "atmosphere": "日常",
+        "lighting": "neutral",
+        "notes": []
+      },
+      "bgm": null,
+      "se": [],
+      "notes": []
+    },
+    {
+      "node_id": "beat_002",
+      "characters": [
+        {
+          "character_id": "林晚",
+          "name": "林晚",
+          "expression": "neutral",
+          "outfit": "default",
+          "pose": "standing",
+          "position": "center",
+          "required_expressions": [
+            "neutral"
+          ],
+          "required_outfits": [
+            "default"
+          ],
+          "body_range": "upper_body",
+          "critical_regions": [
+            "hair",
+            "arms"
+          ],
+          "notes": [
+            "规则化原型生成，差分与服装需美术复核"
+          ]
+        }
+      ],
+      "background": {
+        "scene_id": "scene_002",
+        "name": "第二章 书页里的线索",
+        "atmosphere": "夜晚",
+        "lighting": "neutral",
+        "notes": []
+      },
+      "bgm": null,
+      "se": [],
+      "notes": []
+    },
+    {
+      "node_id": "beat_003",
+      "characters": [
+        {
+          "character_id": "林晚",
+          "name": "林晚",
+          "expression": "neutral",
+          "outfit": "default",
+          "pose": "standing",
+          "position": "center",
+          "required_expressions": [
+            "neutral"
+          ],
+          "required_outfits": [
+            "default"
+          ],
+          "body_range": "upper_body",
+          "critical_regions": [
+            "hair",
+            "arms"
+          ],
+          "notes": [
+            "规则化原型生成，差分与服装需美术复核"
+          ]
+        }
+      ],
+      "background": {
+        "scene_id": "scene_003",
+        "name": "第三章 钟楼约定",
+        "atmosphere": "日常",
+        "lighting": "neutral",
+        "notes": []
+      },
+      "bgm": null,
+      "se": [],
+      "notes": []
+    },
+    {
+      "node_id": "ending",
+      "characters": [],
+      "background": null,
+      "bgm": null,
+      "se": [],
+      "notes": []
+    }
+  ],
+  "quiz_questions": [
+    {
+      "question_id": "quiz_pending",
+      "question": "后续可在这里生成与章节知识点相关的选择题。",
+      "options": [
+        {
+          "text": "补充一道章节理解题",
+          "next": "ending",
+          "is_correct": true,
+          "feedback": "已进入待扩写位置。",
+          "effects": {},
+          "effects_after": {}
+        }
+      ],
+      "explanation": "占位题目，不代表原著事实。",
+      "difficulty": "normal",
+      "tags": [
+        "placeholder"
+      ]
+    }
+  ]
+}
