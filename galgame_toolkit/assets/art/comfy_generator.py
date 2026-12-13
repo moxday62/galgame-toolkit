@@ -73,6 +73,20 @@ class ComfyUIGeneratorBackend(ImageGeneratorBackend):
         elif request.controlnet_name:
             warnings.append("ControlNet 控制参考图本地路径不存在，未接入 ControlNet 条件")
 
+        # IPAdapter 视觉参考：逐路上传到 input 目录，按 refs 顺序配对；
+        # 路径不存在的路跳过并告警，不影响其余链路。
+        ipadapter_uploaded: list[dict[str, str]] = []
+        for ref in request.ipadapter_refs:
+            ref_path = ref.get("path") if isinstance(ref, dict) else None
+            uploaded = self._upload_existing(ref_path)
+            if uploaded is not None:
+                ipadapter_uploaded.append(uploaded)
+            elif ref_path:
+                warnings.append(f"IPAdapter 参考图本地路径不存在，跳过：{Path(ref_path).name}")
+        if ipadapter_uploaded:
+            payload["ipadapter_uploaded"] = ipadapter_uploaded
+            payload["ipadapter_refs"] = [dict(ref) for ref in request.ipadapter_refs]
+
         if reference_path is not None:
             uploaded = self.probe.upload_image(reference_path)
             workflow = self.probe.build_img2img_workflow(

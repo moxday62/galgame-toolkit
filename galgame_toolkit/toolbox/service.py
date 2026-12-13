@@ -25,7 +25,9 @@ from ..assets.art import (
     ProceduralGeneratorBackend,
     NullImageGeneratorBackend,
     NullMattingBackend,
+    PixelizeResult,
     RembgBackend,
+    pixelize_image,
     get_vision_adapter,
     list_vision_adapters,
     vision_adapter_summary,
@@ -473,6 +475,15 @@ def generate_artwork(
     upscale_scale: float = 2.0,
     reference_images: list[str] | tuple[str, ...] = (),
     image_strength: float = 0.7,
+    vae_name: str | None = None,
+    ipadapter_refs: list[dict[str, Any]] | tuple[dict[str, Any], ...] = (),
+    ipadapter_model: str | None = None,
+    clip_vision: str | None = None,
+    hires_enabled: bool = False,
+    hires_steps: int = 20,
+    hires_denoise: float = 0.5,
+    hires_scale_by: float = 1.5,
+    hires_method: str = "nearest-exact",
     endpoint: str | None = None,
     api_key: str | None = None,
     model: str | None = None,
@@ -517,6 +528,15 @@ def generate_artwork(
         upscale_scale=upscale_scale,
         reference_images=tuple(reference_images),
         image_strength=image_strength,
+        vae_name=vae_name,
+        ipadapter_refs=tuple(ipadapter_refs),
+        ipadapter_model=ipadapter_model,
+        clip_vision=clip_vision,
+        hires_enabled=hires_enabled,
+        hires_steps=hires_steps,
+        hires_denoise=hires_denoise,
+        hires_scale_by=hires_scale_by,
+        hires_method=hires_method,
         meta={
             "frame_spec": frame_spec,
             "views": list(views) if views else None,
@@ -546,10 +566,10 @@ def generator_backend_summary() -> dict[str, list[dict[str, Any]]]:
             "backend_key": "comfyui",
             "display_name": "本机 ComfyUI 工作流",
             "source_type": "local_service",
-            "capability": "本机扩散模型采样出图，支持 checkpoint/LoRA、txt2img 与参考图 img2img（denoise 强度可调），可选 ControlNet 控制条件、Inpaint 蒙版局部重绘与模型放大",
-            "runtime_requirement": "本机 ComfyUI 在线，采样/编码/解码/保存节点齐全",
+            "capability": "本机扩散模型采样出图，支持 checkpoint/LoRA、独立 VAE 覆盖、txt2img 与参考图 img2img（denoise 强度可调），可选 IPAdapter 角色/服装/质感视觉参考、ControlNet 控制条件、Inpaint 蒙版局部重绘、Hires 二段细化与模型放大",
+            "runtime_requirement": "本机 ComfyUI 在线，采样/编码/解码/保存节点齐全；IPAdapter 需装 IPAdapter_plus 节点包并放好 ipadapter 与 clip_vision 权重",
             "maturity": "interface-ready",
-            "notes": "优先使用本机后端；服务不可用时回退在线或空后端。",
+            "notes": "优先使用本机后端；服务不可用时回退在线或空后端。可选节点缺模型/缺节点时由服务端报错，工具库不随包携带权重。",
         },
         nano,
         {
@@ -585,6 +605,34 @@ def probe_comfyui_generator(base_url: str = "http://127.0.0.1:8188") -> dict[str
     workflow = probe.build_txt2img_workflow({"prompt": "probe"})
     capability["txt2img_workflow_errors"] = probe.validate_txt2img_workflow(workflow)
     return capability
+
+
+def pixelize_asset(
+    source: str | Path,
+    destination: str | Path,
+    size: int,
+    crop_bottom: float = 0.0,
+    white_bg: bool = False,
+    threshold: int = 243,
+    keep_aspect: bool = False,
+    palette: list[str] | tuple[str, ...] | None = None,
+) -> PixelizeResult:
+    """把本地素材整理成像素游戏可用的小尺寸、限色板图片。
+
+    纯本地后处理：裁底边、BOX 降采样、白底渐隐、可选锁定色板量化。色板由调用方
+    传入，工具库不内置项目专属配色；源图缺失时返回带警告的失败结果，不伪装成功。
+    """
+
+    return pixelize_image(
+        source,
+        destination,
+        size=size,
+        crop_bottom=crop_bottom,
+        white_bg=white_bg,
+        threshold=threshold,
+        keep_aspect=keep_aspect,
+        palette=palette,
+    )
 
 
 def create_render_loop(engine: Any, renderer: Renderer | None = None) -> RenderLoop:

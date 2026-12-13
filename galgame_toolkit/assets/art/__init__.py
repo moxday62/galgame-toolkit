@@ -17,6 +17,7 @@ from .procedural_generator import (
 )
 from .pipeline import ArtPipeline, ArtPipelineReport
 from .placeholders import placeholder_background_svg, placeholder_character_svg, write_placeholder
+from .pixelize import PixelizeResult, hex_to_rgb, pixelize_array, pixelize_image
 from .vision_adapters import (
     VisionAdapterProfile,
     get_vision_adapter,
@@ -74,4 +75,8 @@ __all__ = [
     "placeholder_character_svg",
     "placeholder_background_svg",
     "write_placeholder",
+    "PixelizeResult",
+    "pixelize_image",
+    "pixelize_array",
+    "hex_to_rgb",
 ]

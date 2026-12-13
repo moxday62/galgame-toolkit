@@ -122,6 +122,85 @@ class ComfyUIProbe:
             warnings=warnings,
         )
 
+    @staticmethod
+    def _ipa_default(ref: dict[str, Any]) -> tuple[float, str, float]:
+        """按参考角色补全默认权重 / weight_type / end_at。
+
+        实测口径（来自本机 ComfyUI 实验工程）：角色 0.60、服装 0.45、质感 0.30；
+        角色/服装走 linear，质感走 style transfer；IPAdapter 收手步点 0.45，
+        0.65 会在人物周围留一圈贴纸描边。
+        """
+
+        role = str(ref.get("role", "char")).lower()
+        weight = {"char": 0.60, "outfit": 0.45, "style": 0.30}.get(role, 0.5)
+        weight_type = "style transfer" if role == "style" else "linear"
+        return weight, weight_type, 0.45
+
+    def _attach_ipadapter(
+        self,
+        workflow: dict[str, Any],
+        model_source: list[Any],
+        refs: list[dict[str, Any]],
+        uploaded: list[dict[str, str]],
+        ipadapter_model: str | None,
+        clip_vision: str | None,
+    ) -> list[Any]:
+        """串联 IPAdapter 视觉参考链，返回最终进采样器的 model 引用。
+
+        refs 与 uploaded 按顺序配对；缺上传记录的路跳过。模型名/CLIP Vision 名
+        缺省时回落本机常见 SDXL 口径；实际节点与权重由服务端校验，缺失会报错。
+        """
+
+        pairs = [
+            (ref, uploaded[i])
+            for i, ref in enumerate(refs)
+            if i < len(uploaded) and isinstance(ref, dict)
+        ]
+        if not pairs:
+            return model_source
+
+        workflow["17"] = {
+            "class_type": "IPAdapterModelLoader",
+            "inputs": {
+                "ipadapter_file": ipadapter_model or "ip-adapter_sdxl_vit-h.safetensors",
+            },
+        }
+        workflow["18"] = {
+            "class_type": "CLIPVisionLoader",
+            "inputs": {"clip_name": clip_vision or "clip_vision_h.safetensors"},
+        }
+
+        current_model = model_source
+        for i, (ref, img) in enumerate(pairs):
+            load_id = str(19 + i * 2)
+            adv_id = str(20 + i * 2)
+            def_weight, def_type, def_end = self._ipa_default(ref)
+            workflow[load_id] = {
+                "class_type": "LoadImage",
+                "inputs": {
+                    "image": img.get("filename", ""),
+                    "subfolder": img.get("subfolder", ""),
+                    "type": img.get("type", "input"),
+                },
+            }
+            workflow[adv_id] = {
+                "class_type": "IPAdapterAdvanced",
+                "inputs": {
+                    "model": current_model,
+                    "ipadapter": ["17", 0],
+                    "image": [load_id, 0],
+                    "clip_vision": ["18", 0],
+                    "weight": float(ref.get("weight", def_weight)),
+                    "weight_type": ref.get("weight_type", def_type),
+                    "combine_embeds": "concat",
+                    "start_at": 0.0,
+                    "end_at": float(ref.get("end_at", def_end)),
+                    "embeds_scaling": "V only",
+                },
+            }
+            current_model = [adv_id, 0]
+        return current_model
+
     def validate_workflow(self, workflow: dict[str, Any]) -> list[str]:
         """检查提交给 ComfyUI 的 API 工作流是否包含必要节点。"""
 
@@ -206,12 +285,16 @@ class ComfyUIProbe:
         return self._get_json(f"history/{prompt_id}")
 
     def build_txt2img_workflow(self, request: dict[str, Any]) -> dict[str, Any]:
-        """构造标准文生图 API 工作流，按请求字段可选接入 LoRA / ControlNet / Upscale。
+        """构造标准文生图 API 工作流，按请求字段可选接入 LoRA / IPAdapter / ControlNet / Hires / Upscale。
 
         基础节点：CheckpointLoaderSimple → CLIPTextEncode(正/负) → EmptyLatentImage
         → KSampler → VAEDecode → SaveImage。
-        可选节点：LoraLoader 插在 checkpoint 与文本编码之间；ControlNetApplyAdvanced
-        接正/负条件与控制参考图；ImageUpscaleWithModel 接解码结果。
+        可选节点：
+        - LoraLoader 插在 checkpoint 与文本编码之间；
+        - IPAdapter 串联在 model 进采样器前，注入角色/服装/质感视觉特征；
+        - ControlNetApplyAdvanced 接正/负条件与控制参考图；
+        - Hires：一段全噪采样 → LatentUpscaleBy → 二段低 denoise 细化；
+        - ImageUpscaleWithModel 接解码结果。
         checkpoint/LoRA/ControlNet/放大模型未指定时，对应节点留空或不接入，
         工作流结构仍可被 `validate_txt2img_workflow` 校验。
         """
@@ -221,9 +304,10 @@ class ComfyUIProbe:
         use_lora = bool(lora_name)
         use_controlnet = bool(request.get("controlnet_name") and request.get("controlnet_image_uploaded"))
         use_upscale = bool(request.get("upscale_model"))
+        vae_name = request.get("vae_name") or ""
+        use_hires = bool(request.get("hires_enabled"))
 
         clip_source = "8" if use_lora else "1"
-        model_source = "8" if use_lora else "1"
 
         workflow: dict[str, Any] = {
             "1": {
@@ -248,6 +332,13 @@ class ComfyUIProbe:
             },
         }
 
+        if vae_name:
+            workflow["16"] = {
+                "class_type": "VAELoader",
+                "inputs": {"vae_name": vae_name},
+            }
+        vae_ref: list[Any] = ["16", 0] if vae_name else ["1", 2]
+
         if use_lora:
             workflow["8"] = {
                 "class_type": "LoraLoader",
@@ -259,6 +350,20 @@ class ComfyUIProbe:
                     "strength_clip": float(request.get("lora_strength_clip", 1.0)),
                 },
             }
+
+        model_ref: list[Any] = ["8", 0] if use_lora else ["1", 0]
+
+        refs = request.get("ipadapter_refs") or []
+        uploaded = request.get("ipadapter_uploaded") or []
+        if refs:
+            model_ref = self._attach_ipadapter(
+                workflow,
+                model_ref,
+                refs,
+                uploaded,
+                request.get("ipadapter_model"),
+                request.get("clip_vision"),
+            )
 
         positive_source = "2"
         negative_source = "3"
@@ -292,10 +397,10 @@ class ComfyUIProbe:
             positive_source = "10"
             negative_source = "10"
 
-        workflow["5"] = {
+        workflow["6"] = {
             "class_type": "KSampler",
             "inputs": {
-                "model": [model_source, 0],
+                "model": model_ref,
                 "positive": [positive_source, 0],
                 "negative": [negative_source, 1],
                 "latent_image": ["4", 0],
@@ -307,12 +412,40 @@ class ComfyUIProbe:
                 "denoise": 1.0,
             },
         }
-        workflow["6"] = {
+
+        latent_out = "6"
+        if use_hires:
+            workflow["30"] = {
+                "class_type": "LatentUpscaleBy",
+                "inputs": {
+                    "samples": ["6", 0],
+                    "scale_by": float(request.get("hires_scale_by", 1.5)),
+                    "upscale_method": request.get("hires_method", "nearest-exact"),
+                },
+            }
+            workflow["31"] = {
+                "class_type": "KSampler",
+                "inputs": {
+                    "model": model_ref,
+                    "positive": [positive_source, 0],
+                    "negative": [negative_source, 1],
+                    "latent_image": ["30", 0],
+                    "seed": int(request.get("seed", 0) or 0),
+                    "steps": int(request.get("hires_steps", 20)),
+                    "cfg": float(request.get("cfg", 7.0)),
+                    "sampler_name": request.get("sampler", "euler"),
+                    "scheduler": request.get("scheduler", "normal"),
+                    "denoise": float(request.get("hires_denoise", 0.5)),
+                },
+            }
+            latent_out = "31"
+
+        workflow["7"] = {
             "class_type": "VAEDecode",
-            "inputs": {"samples": ["5", 0], "vae": ["1", 2]},
+            "inputs": {"samples": [latent_out, 0], "vae": vae_ref},
         }
 
-        image_output = "6"
+        image_output = "7"
         if use_upscale:
             workflow["12"] = {
                 "class_type": "UpscaleModelLoader",
@@ -322,13 +455,13 @@ class ComfyUIProbe:
                 "class_type": "ImageUpscaleWithModel",
                 "inputs": {
                     "upscale_model": ["12", 0],
-                    "image": ["6", 0],
+                    "image": ["7", 0],
                     "upscale_by": float(request.get("upscale_scale", 2.0)),
                 },
             }
             image_output = "13"
 
-        workflow["7"] = {
+        workflow["15"] = {
             "class_type": "SaveImage",
             "inputs": {"images": [image_output, 0], "filename_prefix": request.get("prefix", "galgame")},
         }
@@ -352,11 +485,12 @@ class ComfyUIProbe:
         uploaded: dict[str, str],
         uploaded_mask: dict[str, str] | None = None,
     ) -> dict[str, Any]:
-        """构造图生图 API 工作流，按请求字段可选接入 Inpaint 蒙版 / LoRA / ControlNet / Upscale。
+        """构造图生图 API 工作流，按请求字段可选接入 Inpaint 蒙版 / LoRA / IPAdapter / ControlNet / Hires / Upscale。
 
         参考图先经 `upload_image` 上传到 input 目录，这里只引用服务端文件名。
         提供 `mask_image` 时改用 `VAEEncodeForInpaint` 接蒙版做局部重绘；否则用
-        `VAEEncode` 编码整张参考图。ControlNet 控制图、放大模型同样按字段条件接入。
+        `VAEEncode` 编码整张参考图。IPAdapter 串联在 model 进采样器前注入角色/服装/质感
+        视觉特征；ControlNet 控制图、Hires 二段细化、放大模型同样按字段条件接入。
         """
 
         checkpoint = request.get("checkpoint") or ""
@@ -366,9 +500,10 @@ class ComfyUIProbe:
         use_controlnet = bool(request.get("controlnet_name") and request.get("controlnet_image_uploaded"))
         use_upscale = bool(request.get("upscale_model"))
         use_inpaint = bool(uploaded_mask)
+        vae_name = request.get("vae_name") or ""
+        use_hires = bool(request.get("hires_enabled"))
 
         clip_source = "8" if use_lora else "1"
-        model_source = "8" if use_lora else "1"
 
         workflow: dict[str, Any] = {
             "1": {
@@ -393,6 +528,13 @@ class ComfyUIProbe:
             },
         }
 
+        if vae_name:
+            workflow["16"] = {
+                "class_type": "VAELoader",
+                "inputs": {"vae_name": vae_name},
+            }
+        vae_ref: list[Any] = ["16", 0] if vae_name else ["1", 2]
+
         if use_lora:
             workflow["8"] = {
                 "class_type": "LoraLoader",
@@ -404,6 +546,20 @@ class ComfyUIProbe:
                     "strength_clip": float(request.get("lora_strength_clip", 1.0)),
                 },
             }
+
+        model_ref: list[Any] = ["8", 0] if use_lora else ["1", 0]
+
+        refs = request.get("ipadapter_refs") or []
+        uploaded_ipa = request.get("ipadapter_uploaded") or []
+        if refs:
+            model_ref = self._attach_ipadapter(
+                workflow,
+                model_ref,
+                refs,
+                uploaded_ipa,
+                request.get("ipadapter_model"),
+                request.get("clip_vision"),
+            )
 
         if use_inpaint:
             workflow["14"] = {
@@ -419,14 +575,14 @@ class ComfyUIProbe:
                 "inputs": {
                     "pixels": ["4", 0],
                     "mask": ["14", 1],
-                    "vae": ["1", 2],
+                    "vae": vae_ref,
                     "grow_mask_by": int(request.get("inpaint_grow_mask", 4)),
                 },
             }
         else:
             workflow["5"] = {
                 "class_type": "VAEEncode",
-                "inputs": {"pixels": ["4", 0], "vae": ["1", 2]},
+                "inputs": {"pixels": ["4", 0], "vae": vae_ref},
             }
 
         positive_source = "2"
@@ -464,7 +620,7 @@ class ComfyUIProbe:
         workflow["6"] = {
             "class_type": "KSampler",
             "inputs": {
-                "model": [model_source, 0],
+                "model": model_ref,
                 "positive": [positive_source, 0],
                 "negative": [negative_source, 1],
                 "latent_image": ["5", 0],
@@ -476,9 +632,37 @@ class ComfyUIProbe:
                 "denoise": denoise,
             },
         }
+
+        latent_out = "6"
+        if use_hires:
+            workflow["30"] = {
+                "class_type": "LatentUpscaleBy",
+                "inputs": {
+                    "samples": ["6", 0],
+                    "scale_by": float(request.get("hires_scale_by", 1.5)),
+                    "upscale_method": request.get("hires_method", "nearest-exact"),
+                },
+            }
+            workflow["31"] = {
+                "class_type": "KSampler",
+                "inputs": {
+                    "model": model_ref,
+                    "positive": [positive_source, 0],
+                    "negative": [negative_source, 1],
+                    "latent_image": ["30", 0],
+                    "seed": int(request.get("seed", 0) or 0),
+                    "steps": int(request.get("hires_steps", 20)),
+                    "cfg": float(request.get("cfg", 7.0)),
+                    "sampler_name": request.get("sampler", "euler"),
+                    "scheduler": request.get("scheduler", "normal"),
+                    "denoise": float(request.get("hires_denoise", 0.5)),
+                },
+            }
+            latent_out = "31"
+
         workflow["7"] = {
             "class_type": "VAEDecode",
-            "inputs": {"samples": ["6", 0], "vae": ["1", 2]},
+            "inputs": {"samples": [latent_out, 0], "vae": vae_ref},
         }
 
         image_output = "7"

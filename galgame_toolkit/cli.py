@@ -6,7 +6,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from typing import Sequence
+from typing import Any, Sequence
 
 from .assets.art import CharacterArtSpec
 from .rig.repository import RigProjectRepository
@@ -33,6 +33,7 @@ from .toolbox.service import (
     load_resources,
     load_script,
     overview_script,
+    pixelize_asset,
     probe_resources,
     render_backend_summary,
     validate_rig_project,
@@ -143,6 +144,17 @@ def build_parser() -> argparse.ArgumentParser:
     generate_parser.add_argument("--inpaint-grow-mask", type=int, default=4, help="Inpaint 蒙版向外膨胀像素数")
     generate_parser.add_argument("--upscale-model", default=None, help="放大模型名称（本机 models/upscale_models 下）")
     generate_parser.add_argument("--upscale-scale", type=float, default=2.0, help="放大倍数")
+    generate_parser.add_argument("--vae", default=None, help="独立 VAE 模型文件名（本机 models/vae 下）；缺省用 checkpoint 自带 VAE")
+    generate_parser.add_argument("--ipa-char", action="append", default=None, help="IPAdapter 角色参考图路径，可重复")
+    generate_parser.add_argument("--ipa-outfit", action="append", default=None, help="IPAdapter 服装参考图路径，可重复")
+    generate_parser.add_argument("--ipa-style", action="append", default=None, help="IPAdapter 质感/画风参考图路径，可重复")
+    generate_parser.add_argument("--ipadapter-model", default=None, help="IPAdapter 权重文件名（本机 models/ipadapter 下）")
+    generate_parser.add_argument("--clip-vision", default=None, help="CLIP Vision 权重文件名（本机 models/clip_vision 下）")
+    generate_parser.add_argument("--hires", action="store_true", help="启用 Hires 二段细化（潜空间放大后低 denoise 重采样）")
+    generate_parser.add_argument("--hires-steps", type=int, default=20, help="Hires 二段采样步数")
+    generate_parser.add_argument("--hires-denoise", type=float, default=0.5, help="Hires 二段重绘强度（0~1）")
+    generate_parser.add_argument("--hires-scale", type=float, default=1.5, help="Hires 潜空间放大倍数")
+    generate_parser.add_argument("--hires-method", default="nearest-exact", help="Hires 潜空间放大方法")
 
     vision_parser = subparsers.add_parser("vision", help="查看视觉模型/插件适配与下载指引")
     vision_parser.add_argument("--adapter", default=None, help="只查看指定视觉适配器 key")
@@ -164,6 +176,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     matting_parser.add_argument("--pose", default="standing")
     matting_parser.add_argument("--body-range", default="upper_body")
+
+    pixelize_parser = subparsers.add_parser("pixelize", help="把本地素材整理成小尺寸限色板像素图")
+    pixelize_parser.add_argument("source", help="源图路径")
+    pixelize_parser.add_argument("destination", help="输出 PNG 路径")
+    pixelize_parser.add_argument("--size", type=int, default=64, help="输出最长边尺寸（像素）")
+    pixelize_parser.add_argument("--crop-bottom", type=float, default=0.0, help="按比例裁掉底部一条（去水印条）")
+    pixelize_parser.add_argument("--white-bg", action="store_true", help="把接近纯白的背景渐隐成透明")
+    pixelize_parser.add_argument("--threshold", type=int, default=243, help="白底阈值，越高越保守")
+    pixelize_parser.add_argument("--keep-aspect", action="store_true", help="保持原图宽高比，否则压到正方形")
+    pixelize_parser.add_argument(
+        "--palette",
+        action="append",
+        default=None,
+        help="锁定色板十六进制色，可重复传入；不传则不做量化",
+    )
 
     return parser
 
@@ -293,6 +320,14 @@ def run(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "generate":
         backend = "null" if args.backend == "auto" else args.backend
+        ipadapter_refs: list[dict[str, Any]] = []
+        for role, paths in (
+            ("char", args.ipa_char),
+            ("outfit", args.ipa_outfit),
+            ("style", args.ipa_style),
+        ):
+            for ref_path in (paths or []):
+                ipadapter_refs.append({"role": role, "path": ref_path})
         result = generate_artwork(
             prompt=args.prompt,
             output_dir=args.out,
@@ -320,6 +355,15 @@ def run(argv: Sequence[str] | None = None) -> int:
             upscale_scale=args.upscale_scale,
             reference_images=args.reference or (),
             image_strength=args.image_strength,
+            vae_name=args.vae,
+            ipadapter_refs=ipadapter_refs,
+            ipadapter_model=args.ipadapter_model,
+            clip_vision=args.clip_vision,
+            hires_enabled=args.hires,
+            hires_steps=args.hires_steps,
+            hires_denoise=args.hires_denoise,
+            hires_scale_by=args.hires_scale,
+            hires_method=args.hires_method,
             endpoint=args.endpoint,
             api_key=args.api_key,
             model=args.model,
@@ -362,6 +406,20 @@ def run(argv: Sequence[str] | None = None) -> int:
         )
         print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
         return 0
+
+    if args.command == "pixelize":
+        result = pixelize_asset(
+            source=args.source,
+            destination=args.destination,
+            size=args.size,
+            crop_bottom=args.crop_bottom,
+            white_bg=args.white_bg,
+            threshold=args.threshold,
+            keep_aspect=args.keep_aspect,
+            palette=args.palette,
+        )
+        print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+        return 0 if result.output_path is not None else 1
 
     parser.print_help()
     return 2

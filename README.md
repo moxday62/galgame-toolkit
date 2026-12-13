@@ -1,6 +1,6 @@
 # Galgame Python 工具库
 
-一个面向 AI 剧情生成与视觉小说开发的 Python 函数库，覆盖剧情节点、分支选项、变量好感度、条件标签、存档回滚、对话回顾、资源注册、演出指令、设置项、插件扩展、基础输入交互和素材探测。当前版本：`0.14.0`。
+一个面向 AI 剧情生成与视觉小说开发的 Python 函数库，覆盖剧情节点、分支选项、变量好感度、条件标签、存档回滚、对话回顾、资源注册、演出指令、设置项、插件扩展、基础输入交互和素材探测。当前版本：`0.15.0`。
 
 > ## ⚠️ 实验原型 · 未经过严谨测试（请先阅读）
 >
@@ -81,7 +81,7 @@ galgame-toolkit catalog --format table
 | 流水线 | 共享对象 | 复用命令/工具 | 说明 |
 | --- | --- | --- | --- |
 | `script-pipeline` | `StoryScript` | `validate`、`analyze`、`resources`、`overview`、`variables`、`conditions`、`consistency` | 先由 `load_script()` 读取剧情 JSON，再分别做结构校验、可达性分析、资源引用收集、概览汇总、变量读写/类型冲突报告、条件恒真恒假与语义检查、脚本/Manifest 交叉检查；不允许每个命令重复解析节点格式。 |
-| `asset-pipeline` | `ResourceBundle` | `describe`、`specs`、`probe`、`matting` | 先由 `load_resources()` 读取 Manifest，再输出登记项、美术规格、本地素材探测或抠图后端报告；资源路径、差分、UI、音频和蒙版字段共用同一注册表与素材规则。 |
+| `asset-pipeline` | `ResourceBundle` / 本地图片 | `describe`、`specs`、`probe`、`matting`、`pixelize` | 先由 `load_resources()` 读取 Manifest，再输出登记项、美术规格、本地素材探测或抠图后端报告；`pixelize` 为不依赖资源包的纯本地素材后处理（裁边、降采样、白底渐隐、锁定色板量化）。资源路径、差分、UI、音频和蒙版字段共用同一注册表与素材规则。 |
 | `rig-pipeline` | `CharacterRig` | `rig`、`rig.validate` | 加载绑定工程后复用部件、网格、面部参数和动作片段；运行时经 `SkeletonEvaluator` 求值层级姿态、`MotionPlayer` 驱动动作时钟；校验规则只作用于同一套 Rig 数据。 |
 | `render-pipeline` | `RenderScene` / 后端配置 | `backends`、`render.build_scene`、`render.create_loop` | 引擎状态先经 `SceneAdapter` 排版成统一场景，再交给可替换后端；后端适配表只描述能力、风险和依赖，不复制剧情规则。 |
 | `adapter-pipeline` | `SourceDocument` / `AdaptResult` | `adapter.parse_text`、`adapter.parse_file`、`adapter.adapt`、`adapter.export_script` | 小说解析、大纲、改编和导出共享章节/角色/场景/素材需求结构；后续接真实 LLM 时只替换改编规则，不改下游脚本格式。 |
@@ -180,11 +180,11 @@ errors = validate_comfy_workflow(workflow)
 | 后端 key | 来源 | 状态 |
 | --- | --- | --- |
 | `null` | 占位后端，不采样、不产图，只返回请求规格与失败标记 | 已接入 |
-| `comfyui` | 本机 ComfyUI HTTP 工作流。文生图：CheckpointLoaderSimple → CLIPTextEncode（正/负）→ EmptyLatentImage → KSampler → VAEDecode → SaveImage；图生图：LoadImage → VAEEncode（或 VAEEncodeForInpaint）→ KSampler（denoise=重绘强度）→ VAEDecode → SaveImage。可选接入 LoraLoader、LoadControlNetModel + ControlNetApplyAdvanced、UpscaleModelLoader + ImageUpscaleWithModel | 工作流构造/校验/提交/轮询/下载已接入；参考图/控制图/蒙版先上传到 input 目录再引用文件名；真实采样按本机模型适配 |
+| `comfyui` | 本机 ComfyUI HTTP 工作流。文生图：CheckpointLoaderSimple → CLIPTextEncode（正/负）→ EmptyLatentImage → KSampler → VAEDecode → SaveImage；图生图：LoadImage → VAEEncode（或 VAEEncodeForInpaint）→ KSampler（denoise=重绘强度）→ VAEDecode → SaveImage。可选接入 LoraLoader、独立 VAELoader、IPAdapter 串联（IPAdapterModelLoader + CLIPVisionLoader + IPAdapterAdvanced）、LoadControlNetModel + ControlNetApplyAdvanced、Hires 二段细化（LatentUpscaleBy + 二段 KSampler）、UpscaleModelLoader + ImageUpscaleWithModel | 工作流构造/校验/提交/轮询/下载已接入；参考图/控制图/蒙版先上传到 input 目录再引用文件名；真实采样按本机模型适配；IPAdapter 需装 IPAdapter_plus 节点包并放好 ipadapter 与 clip_vision 权重 |
 | `nano_banana` | 在线图像生成后端（Nano Banana / Gemini Flash Image）：按提示词出立绘、差分、背景、CG 等位图；可携带本地参考图做多模态图生图/角色一致性，HTTP 接口可换端点/模型；LoRA/ControlNet/Inpaint/Upscale 节点链不透传到在线后端 | 接口、凭证读取与诚实降级已落地；未在内网实测真实采样，参考图字段以官方文档为准 |
 | `procedural` | 程序化 / Web 后端**契约占位**：经适配器对接外部程序化引擎（像素游戏/动画/角色表类）后，才按帧规格与通道视图渲染；当前未接入可运行引擎，不产出图片。实时光照、多 pass 通道、分层视差等由引擎侧完成。工具库不内置 WebGL2 引擎，引擎进程/浏览器细节封闭在适配器内 | 后端契约、`ping` 探测与分级降级占位已落地；跨进程引擎对接为后续集成项，未接入时返回失败与明确原因，不伪装出图 |
 
-`GenerateRequest` 字段：`prompt`、`negative_prompt`、`seed`（None 由后端自取）、`width/height`、`steps`、`cfg`、`sampler`、`scheduler`、`checkpoint`、`lora`（LoRA 名）、`lora_strength_model`/`lora_strength_clip`（LoRA 双强度）、`controlnet_name`/`controlnet_image`/`controlnet_strength`/`controlnet_mode`（ControlNet 模型、控制参考图、强度、模式）、`mask_image`/`inpaint_grow_mask`（Inpaint 蒙版与膨胀像素）、`upscale_model`/`upscale_scale`（放大模型与倍数）、`reference_images`（本地参考图路径列表）、`image_strength`（denoise 重绘强度 0~1，越大越偏离参考图）、`meta`。后端不可用、缺节点、模型不可用、超时或下载失败时，`GenerateResult.success=False` 并给出明确 `warnings`，不伪装成已出图。参考图路径本地不存在时，ComfyUI 后端降级为文生图并告警；Nano Banana 后端忽略缺失参考图并在警告中列出。可选节点所需模型未在本机对应目录时，服务端会报缺模型错误，由调用方补模型，工具库不随包携带权重。
+`GenerateRequest` 字段：`prompt`、`negative_prompt`、`seed`（None 由后端自取）、`width/height`、`steps`、`cfg`、`sampler`、`scheduler`、`checkpoint`、`lora`（LoRA 名）、`lora_strength_model`/`lora_strength_clip`（LoRA 双强度）、`vae_name`（可选独立 VAE 覆盖，缺省取 checkpoint 自带 VAE）、`controlnet_name`/`controlnet_image`/`controlnet_strength`/`controlnet_mode`（ControlNet 模型、控制参考图、强度、模式）、`ipadapter_refs`（IPAdapter 视觉参考列表，每项 `role`=char/outfit/style、`path`、`weight`、`weight_type`、`end_at`）、`ipadapter_model`/`clip_vision`（IPAdapter 与 CLIP Vision 权重名）、`mask_image`/`inpaint_grow_mask`（Inpaint 蒙版与膨胀像素）、`hires_enabled`/`hires_steps`/`hires_denoise`/`hires_scale_by`/`hires_method`（Hires 二段细化开关与参数）、`upscale_model`/`upscale_scale`（放大模型与倍数）、`reference_images`（本地参考图路径列表，走 img2img 重绘通道，与 IPAdapter 视觉通道独立）、`image_strength`（denoise 重绘强度 0~1，越大越偏离参考图）、`meta`。后端不可用、缺节点、模型不可用、超时或下载失败时，`GenerateResult.success=False` 并给出明确 `warnings`，不伪装成已出图。参考图路径本地不存在时，ComfyUI 后端降级为文生图并告警；Nano Banana 后端忽略缺失参考图并在警告中列出。可选节点所需模型未在本机对应目录时，服务端会报缺模型错误，由调用方补模型，工具库不随包携带权重。
 
 ### CLI
 
@@ -201,8 +201,8 @@ galgame-toolkit generate "1girl, silver hair, school uniform, standing" --out ex
 # 图生图/角色一致性：--reference 可重复传入本地参考图；--image-strength 为重绘强度（denoise）
 galgame-toolkit generate "保持角色发色与服装，换一个站立姿势" --out examples/assets/characters/heroine --backend comfyui --reference examples/assets/characters/heroine/ref_main.png --image-strength 0.6
 
-# 可选节点（仅 ComfyUI 本机后端）：LoRA 权重、ControlNet 线稿/姿势控制、Inpaint 蒙版局部重绘、放大
-galgame-toolkit generate "按线稿生成立绘" --out examples/assets/characters/heroine --backend comfyui --lora character.safetensors --lora-strength-model 0.85 --lora-strength-clip 0.9 --controlnet controlline.safetensors --controlnet-image lineart.png --controlnet-strength 0.7 --controlnet-mode prompt --mask-image mask.png --inpaint-grow-mask 6 --upscale-model upscale2x.pth --upscale-scale 2.5
+# 可选节点（仅 ComfyUI 本机后端）：LoRA 权重、独立 VAE、IPAdapter 角色/服装/质感参考、ControlNet 线稿/姿势控制、Inpaint 蒙版局部重绘、Hires 二段细化、放大
+galgame-toolkit generate "按线稿生成立绘" --out examples/assets/characters/heroine --backend comfyui --lora character.safetensors --lora-strength-model 0.85 --lora-strength-clip 0.9 --vae sdxl_vae.safetensors --ipa-char ref_char.png --ipa-outfit ref_outfit.png --ipa-style ref_style.png --ipadapter-model ip-adapter_sdxl_vit-h.safetensors --clip-vision clip_vision_h.safetensors --controlnet controlline.safetensors --controlnet-image lineart.png --controlnet-strength 0.7 --controlnet-mode prompt --mask-image mask.png --inpaint-grow-mask 6 --hires --hires-steps 18 --hires-denoise 0.45 --hires-scale 1.5 --upscale-model upscale2x.pth --upscale-scale 2.5
 
 # 调用 Nano Banana 在线模型出图；凭证缺省读环境变量 NANO_BANANA_API_KEY / GEMINI_API_KEY，不落盘；LoRA/ControlNet/Inpaint/放大不透传到在线后端
 galgame-toolkit generate "1girl, silver hair, school uniform, standing" --out examples/assets/characters/heroine --backend nano_banana --width 1024 --height 1536 --model gemini-2.5-flash-image --reference examples/assets/characters/heroine/ref_main.png --image-strength 0.6
@@ -210,6 +210,9 @@ galgame-toolkit generate "1girl, silver hair, school uniform, standing" --out ex
 # 程序化/Web 后端契约（占位，未接引擎）：适配器在代码层注入（ProceduralEngineAdapter.render 返回 PNG 字节），
 # engine_endpoint 可走环境变量 PROCEDURAL_ENGINE_ENDPOINT；未对接引擎时降级占位，不出图。
 galgame-toolkit generate "像素小镇夜景" --out examples/assets/backgrounds --backend procedural --width 480 --height 270 --engine-kind pixelcore
+
+# 纯本地像素化后处理：裁底边、降采样到 64px、白底渐隐、按重复传入的 --palette 锁定色板量化；不传 --palette 则不量化
+galgame-toolkit pixelize path/to/portrait.png path/to/out.png --size 64 --white-bg --keep-aspect --palette "#1E241E" --palette "#3E5A3A" --palette "#9A8B6A"
 ```
 
 ### 调用契约（供编排模型遵循）
@@ -275,10 +278,26 @@ remote = generate_artwork(
 - checkpoint 必须是 ComfyUI `models/checkpoints` 下已存在的文件名；未指定时由服务端默认模型兜底，工作流结构仍可被校验。
 - LoRA 经 `LoraLoader` 节点接入，模型名取 `models/loras` 下已存在文件，`strength_model`/`strength_clip` 分别控制模型与 CLIP 强度；角色/服装/画风 LoRA 需先把权重放到对应目录。
 - ControlNet 模型名取 `models/controlnet` 下已存在文件，控制参考图（线稿/深度/姿势等）经上传后接入 `ControlNetApplyAdvanced`，`controlnet_strength` 控制干预强度，`control_mode` 选 balanced/prompt/controlnet。
+- IPAdapter 视觉参考经 `IPAdapterModelLoader` + `CLIPVisionLoader` + `IPAdapterAdvanced` 串联接入，模型名取 `models/ipadapter`、CLIP Vision 名取 `models/clip_vision` 下已存在文件；角色/服装/质感三路分别注入 attention，`weight` 控制干预强度，`weight_type` 选 linear（保留长相/款式）或 style transfer（只取笔触/配色），`end_at` 控制收手步点。
+- 独立 VAE 经 `VAELoader` 接入，模型名取 `models/vae` 下已存在文件；未指定时 VAEDecode 与编码节点回退 checkpoint 自带 VAE。
+- Hires 二段细化：一段全噪采样 → `LatentUpscaleBy` 潜空间放大 → 二段低 denoise 重采样；`hires_steps`/`hires_denoise`/`hires_scale_by`/`hires_method` 控制二段参数。二段会重画构图，追求稳定的立绘可一步出图 + 纯超分，不开启 Hires。
 - Inpaint 用 `VAEEncodeForInpaint` 接蒙版（白色为待重绘区），`inpaint_grow_mask` 控制蒙版向外膨胀像素；蒙版需为本地 PNG 路径。
 - 放大模型名取 `models/upscale_models` 下已存在文件，经 `UpscaleModelLoader` + `ImageUpscaleWithModel` 按 `upscale_scale` 倍数放大解码结果。
-- 上述可选节点所需模型缺失时，服务端会报缺模型错误；工具库不随包携带任何 checkpoint/LoRA/ControlNet/放大权重。
+- 上述可选节点所需模型缺失时，服务端会报缺模型错误；工具库不随包携带任何 checkpoint/LoRA/ControlNet/IPAdapter/放大权重。
 - 生成结果的角色服装、表情与授权由使用者自行核对；自动途径产出的立绘/背景/CG 默认需要人工复查。
+
+### 本机采样实测口径（避坑）
+
+以下来自本机 6 GB 显存便携版的实测记录，不同底模/节点版本可能有差异，落地前请在自己环境复核：
+
+- **参考图先裁成正方形**：IPAdapter 拿到非正方形参考图时，CLIP 图像处理器会从中心裁切，竖版全身图中心是躯干，脸和服装细节被裁掉，表现为「喂了图但角色不像」；构图焦点应放在脸部/上半身。
+- **IPAdapter 权重区间**：角色约 0.60、服装约 0.45、质感约 0.30；`end_at` 收手步点约 0.45，0.65 容易在人物周围留一圈贴纸描边。权重过高会连构图一起抄，手也更容易崩。串联多路会互相稀释，权重不能都拉高。
+- **通道分工**：IPAdapter 管「长什么样」（长相、配色、笔触），对姿势几乎无能；姿势是空间约束，只能由 ControlNet（openpose/scribble 等）管。角色/服装/质感走 IPAdapter，动作走 ControlNet，不要全压在一条通道上。
+- **提示词与骨架必须同向**：ControlNet 只约束形状，文字条件若还在说 `standing`、`looking at viewer`、`plain wall background`，会把「举臂抬腿」压成「扶墙摆拍」；挂骨架时提示词要补上对应的姿势描述，别让模型同时听两个相反指令。
+- **采样器/重采样**：`er_sde` 类采样器容易出粗线稿，日系平涂优先 `euler`；Hires 二段重采样会重画构图，可能导致眼睛崩坏、手指错乱、半身变特写，结构最稳的做法是一步出图 + 纯模型超分。
+- **FLUX 链路约束**：FLUX 的 KSampler CFG 必须为 1.0、负向提示词必须为空，提示词引导强度由 `FluxGuidance` 节点提供；新版 ComfyUI 建议用原生 fp8 权重，GGUF 量化版在新版可能输出纯噪声。
+- **动画帧下限**：AnimateDiff v3 在 16 帧以下容易崩（噪点或霓虹条纹），且不一定报错。
+- **diffusers 目录格式模型**：NOVA/3DCG 类 diffusers 目录格式必须用 `DiffusersLoader`，`CheckpointLoaderSimple` 会失败。
 
 ```python
 from galgame_toolkit.toolbox import tool_catalog, get_tool, shared_pipeline
@@ -331,6 +350,7 @@ frame = engine.next()
 - `ResourceBundle`：聚合角色、背景、CG、音频注册表。
 - 美术规格：角色表情差分、服装差分、背景光影、画布尺寸、色板与元数据。
 - 素材管线：目录规范、缺失素材检查、SVG 占位图生成。
+- 像素化后处理（`assets.art.pixelize`，可选 `image` 依赖）：裁底边、BOX 降采样、白底按亮度渐隐成透明、可选锁定色板最近色量化；纯本地变换，不依赖 ComfyUI 服务或在线模型，色板由调用方传入，工具库不内置项目专属配色。
 - `manifest`：从 JSON 清单加载资源包。
 
 ### 3. Script Tools：脚本质量工具
@@ -1044,7 +1064,7 @@ assert report.passed
 - Live2D、骨骼动画、粒子、滤镜；
 - Web Canvas、Godot、Unity 桥接；
 - MCP Server 暴露与外部 AI 客户端工具协议；
-- 文生图、图生图（参考图角色一致性）、LoRA（LoraLoader）、ControlNet（控制模型 + 控制参考图）、Inpaint（蒙版局部重绘）、放大（UpscaleModelLoader + ImageUpscaleWithModel）节点链已在 ComfyUI 后端构造层落地；这些节点真实采样仍需本机 ComfyUI 在线且对应模型已就位。尚未接入：latent 细化/二次采样、ADetailer 面部修复、Tile/BSRGAN 等专用放大子类、Regional Prompter 分区提示；在线 `nano_banana` 后端不透传上述节点参数，接口、凭证读取与降级已落地但未在内网实测真实采样，参考图字段以官方文档为准。
+- 文生图、图生图（参考图角色一致性）、LoRA（LoraLoader）、独立 VAE（VAELoader）、IPAdapter 视觉参考串联、ControlNet（控制模型 + 控制参考图）、Inpaint（蒙版局部重绘）、Hires 二段细化（LatentUpscaleBy + 二段 KSampler）、放大（UpscaleModelLoader + ImageUpscaleWithModel）节点链已在 ComfyUI 后端构造层落地；这些节点真实采样仍需本机 ComfyUI 在线且对应模型/节点包已就位。尚未接入：ADetailer 面部修复、Tile/BSRGAN 等专用放大子类、Regional Prompter 分区提示；FLUX（UNETLoader/DualCLIPLoader/FluxGuidance）、AnimateDiff 帧动画、diffusers 目录格式（DiffusersLoader）等专用链路尚未在构造层封装；在线 `nano_banana` 后端不透传上述节点参数，接口、凭证读取与降级已落地但未在内网实测真实采样，参考图字段以官方文档为准。
 
 ## 测试素材与许可边界
 

@@ -54,6 +54,20 @@ class GenerateRequest:
     upscale_scale: float = 2.0
     reference_images: tuple[str, ...] = field(default_factory=tuple)
     image_strength: float = 0.7
+    # 可选独立 VAE 覆盖（models/vae 下文件名）；缺省取 checkpoint 自带 VAE。
+    vae_name: str | None = None
+    # IPAdapter 视觉参考：角色/服装/质感三路分别注入 attention，与参考图重绘通道独立。
+    # 每项结构：{"role": "char"|"outfit"|"style", "path": str, "weight": float,
+    #           "weight_type": "linear"|"style transfer", "end_at": float}
+    ipadapter_refs: tuple[dict[str, Any], ...] = field(default_factory=tuple)
+    ipadapter_model: str | None = None
+    clip_vision: str | None = None
+    # Hires 二次采样（潜空间细化）：一段全噪采样 → LatentUpscaleBy → 二段低 denoise 细化。
+    hires_enabled: bool = False
+    hires_steps: int = 20
+    hires_denoise: float = 0.5
+    hires_scale_by: float = 1.5
+    hires_method: str = "nearest-exact"
     meta: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -81,6 +95,15 @@ class GenerateRequest:
             "upscale_scale": self.upscale_scale,
             "reference_images": list(self.reference_images),
             "image_strength": self.image_strength,
+            "vae_name": self.vae_name,
+            "ipadapter_refs": [dict(ref) for ref in self.ipadapter_refs],
+            "ipadapter_model": self.ipadapter_model,
+            "clip_vision": self.clip_vision,
+            "hires_enabled": self.hires_enabled,
+            "hires_steps": self.hires_steps,
+            "hires_denoise": self.hires_denoise,
+            "hires_scale_by": self.hires_scale_by,
+            "hires_method": self.hires_method,
             "meta": dict(self.meta),
         }
 

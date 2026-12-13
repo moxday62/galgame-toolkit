@@ -2743,6 +2743,176 @@ def test_comfy_workflow_attaches_upscale() -> None:
     assert_true(save["inputs"]["images"] == ["13", 0], "SaveImage 应接放大后输出")
 
 
+def test_comfy_txt2img_attaches_ipadapter() -> None:
+    from galgame_toolkit.assets import ComfyUIProbe
+
+    probe = ComfyUIProbe(timeout=1.0)
+    refs = [
+        {"role": "char", "path": "char.png"},
+        {"role": "outfit", "path": "outfit.png"},
+        {"role": "style", "path": "style.png"},
+    ]
+    uploaded = [
+        {"filename": "char.png", "subfolder": "", "type": "input"},
+        {"filename": "outfit.png", "subfolder": "", "type": "input"},
+        {"filename": "style.png", "subfolder": "", "type": "input"},
+    ]
+    payload = {"prompt": "x", "ipadapter_refs": refs, "ipadapter_uploaded": uploaded, "seed": 1}
+    workflow = probe.build_txt2img_workflow(payload)
+    errors = probe.validate_txt2img_workflow(workflow)
+    assert_true(errors == [], f"IPAdapter 工作流应校验通过: {errors}")
+
+    loaders = _nodes_of_type(workflow, "IPAdapterModelLoader")
+    visions = _nodes_of_type(workflow, "CLIPVisionLoader")
+    advs = _nodes_of_type(workflow, "IPAdapterAdvanced")
+    assert_true(len(loaders) == 1 and len(visions) == 1, "应接入 IPAdapter 模型与 CLIP Vision 加载节点")
+    assert_true(len(advs) == 3, "三路参考应各接一个 IPAdapterAdvanced")
+
+    # 串联：后一路 model 指向前一路 Advanced 输出；末路进 KSampler
+    assert_true(advs[1]["inputs"]["model"] == ["20", 0], "服装路应接角色路 Advanced 输出")
+    assert_true(advs[2]["inputs"]["model"] == ["22", 0], "质感路应接服装路 Advanced 输出")
+    sampler = _nodes_of_type(workflow, "KSampler")[0]
+    assert_true(sampler["inputs"]["model"] == ["24", 0], "采样器应接末路 IPAdapter 输出")
+
+    # 默认权重/类型补全：角色 0.60 linear / 服装 0.45 linear / 质感 0.30 style transfer
+    assert_true(advs[0]["inputs"]["weight"] == 0.60 and advs[0]["inputs"]["weight_type"] == "linear", "角色路默认权重/类型")
+    assert_true(advs[1]["inputs"]["weight"] == 0.45, "服装路默认权重")
+    assert_true(advs[2]["inputs"]["weight"] == 0.30 and advs[2]["inputs"]["weight_type"] == "style transfer", "质感路默认权重/类型")
+
+
+def test_comfy_workflow_uses_optional_vae() -> None:
+    from galgame_toolkit.assets import ComfyUIProbe
+
+    probe = ComfyUIProbe(timeout=1.0)
+
+    plain = probe.build_txt2img_workflow({"prompt": "x", "seed": 1})
+    plain_dec = _nodes_of_type(plain, "VAEDecode")[0]
+    assert_true(plain_dec["inputs"]["vae"] == ["1", 2], "缺省应取 checkpoint 自带 VAE")
+
+    paid = probe.build_txt2img_workflow({"prompt": "x", "vae_name": "sdxl_vae.safetensors", "seed": 1})
+    vae_loaders = _nodes_of_type(paid, "VAELoader")
+    assert_true(len(vae_loaders) == 1, "指定 vae_name 时应接入 VAELoader")
+    paid_dec = _nodes_of_type(paid, "VAEDecode")[0]
+    assert_true(paid_dec["inputs"]["vae"] == ["16", 0], "VAEDecode 应接独立 VAE 输出")
+
+
+def test_comfy_workflow_hires_second_sampling() -> None:
+    from galgame_toolkit.assets import ComfyUIProbe
+
+    probe = ComfyUIProbe(timeout=1.0)
+
+    plain = probe.build_txt2img_workflow({"prompt": "x", "seed": 1})
+    assert_true(len(_nodes_of_type(plain, "KSampler")) == 1, "未开 Hires 应只有一段采样")
+
+    hires = probe.build_txt2img_workflow({
+        "prompt": "x", "seed": 1, "hires_enabled": True,
+        "hires_steps": 18, "hires_denoise": 0.45, "hires_scale_by": 1.5,
+    })
+    samplers = _nodes_of_type(hires, "KSampler")
+    assert_true(len(samplers) == 2, "Hires 应接两段采样器")
+    upscale = _nodes_of_type(hires, "LatentUpscaleBy")
+    assert_true(len(upscale) == 1, "Hires 应接潜空间放大节点")
+    second = samplers[1]
+    assert_true(second["inputs"]["steps"] == 18 and second["inputs"]["denoise"] == 0.45, "二段步数/重绘强度透传")
+    dec = _nodes_of_type(hires, "VAEDecode")[0]
+    assert_true(dec["inputs"]["samples"] == ["31", 0], "VAEDecode 应接二段采样输出")
+
+
+def test_comfy_img2img_attaches_ipadapter_vae_hires() -> None:
+    from galgame_toolkit.assets import ComfyUIProbe
+
+    probe = ComfyUIProbe(timeout=1.0)
+    payload = {
+        "prompt": "anime girl", "negative_prompt": "blurry",
+        "width": 512, "height": 768, "seed": 1, "steps": 20, "cfg": 7.0,
+        "sampler": "euler", "image_strength": 0.5,
+        "vae_name": "sdxl_vae.safetensors",
+        "ipadapter_refs": [{"role": "char", "path": "c.png", "weight": 0.6, "end_at": 0.45}],
+        "ipadapter_uploaded": [{"filename": "c.png", "subfolder": "", "type": "input"}],
+        "hires_enabled": True, "hires_steps": 15, "hires_denoise": 0.45, "hires_scale_by": 1.5,
+    }
+    uploaded = {"filename": "ref_main.png", "subfolder": "", "type": "input"}
+    workflow = probe.build_img2img_workflow(payload, uploaded)
+    errors = probe.validate_img2img_workflow(workflow)
+    assert_true(errors == [], f"图生图工作流节点应齐全: {errors}")
+
+    assert_true(len(_nodes_of_type(workflow, "VAELoader")) == 1, "图生图应接入独立 VAE")
+    assert_true(len(_nodes_of_type(workflow, "IPAdapterAdvanced")) == 1, "图生图应串联 IPAdapter")
+    assert_true(len(_nodes_of_type(workflow, "LatentUpscaleBy")) == 1, "图生图应接 Hires 放大段")
+    samplers = _nodes_of_type(workflow, "KSampler")
+    assert_true(len(samplers) == 2, f"Hires 应有两段采样, 实际 {len(samplers)}")
+    dec = _nodes_of_type(workflow, "VAEDecode")[0]
+    assert_true(dec["inputs"]["vae"] == ["16", 0], "图生图 VAE 解码应引用独立 VAE")
+    assert_true(dec["inputs"]["samples"] == ["31", 0], "图生图 VAEDecode 应接二段采样输出")
+
+
+def test_generate_request_serializes_ipadapter_and_hires() -> None:
+    from galgame_toolkit.assets import GenerateRequest
+
+    refs = ({"role": "char", "path": "c.png", "weight": 0.7},)
+    request = GenerateRequest(
+        prompt="x",
+        vae_name="sdxl_vae.safetensors",
+        ipadapter_refs=refs,
+        ipadapter_model="ip-adapter_sdxl_vit-h.safetensors",
+        clip_vision="clip_vision_h.safetensors",
+        hires_enabled=True,
+        hires_steps=18,
+        hires_denoise=0.45,
+        hires_scale_by=1.5,
+    )
+    data = request.to_dict()
+    assert_true(data["vae_name"] == "sdxl_vae.safetensors", "序列化保留独立 VAE")
+    assert_true(data["ipadapter_refs"][0]["weight"] == 0.7, "序列化保留 IPAdapter 权重")
+    assert_true(data["ipadapter_model"] == "ip-adapter_sdxl_vit-h.safetensors", "序列化保留 IPAdapter 模型")
+    assert_true(data["clip_vision"] == "clip_vision_h.safetensors", "序列化保留 CLIP Vision")
+    assert_true(data["hires_enabled"] and data["hires_steps"] == 18 and data["hires_denoise"] == 0.45, "序列化保留 Hires 参数")
+
+
+def test_pixelize_scales_quantizes_and_fades_white() -> None:
+    if skip_if_missing_image(__name__):
+        return
+    from PIL import Image
+    import numpy as np
+    from galgame_toolkit.assets.art import hex_to_rgb, pixelize_image
+
+    with tempfile.TemporaryDirectory() as directory:
+        src = Path(directory) / "src.png"
+        arr = np.zeros((20, 20, 4), dtype=np.uint8)
+        arr[:, :10, :3] = (30, 60, 40)
+        arr[:, :10, 3] = 255
+        arr[:, 10:, :3] = (255, 255, 255)
+        arr[:, 10:, 3] = 255
+        Image.fromarray(arr, "RGBA").save(src)
+
+        dst = Path(directory) / "out.png"
+        palette = ["#1E241E", "#3E5A3A", "#FFFFFF"]
+        result = pixelize_image(src, dst, size=8, white_bg=True, palette=palette)
+
+        assert_true(result.output_path is not None, "应落盘输出")
+        out = np.asarray(Image.open(dst).convert("RGBA"))
+        assert_true(out.shape[:2] == (8, 8), "应缩放到 8x8")
+
+        palette_rgb = {tuple(hex_to_rgb(h)) for h in palette}
+        rgb_flat = out[:, :, :3].reshape(-1, 3)
+        unmatched = [tuple(px) for px in rgb_flat if tuple(px) not in palette_rgb]
+        assert_true(not unmatched, f"量化后颜色应落在色板内, 离板: {unmatched[:3]}")
+
+        right_alpha = out[:, 4:, 3]
+        assert_true(right_alpha.max() < 200, "纯白背景应渐隐成透明")
+
+
+def test_pixelize_missing_source_fails_plainly() -> None:
+    if skip_if_missing_image(__name__):
+        return
+    from galgame_toolkit.assets.art import pixelize_image
+
+    result = pixelize_image(Path("no-such-src.png"), Path("no-such-dst.png"), size=8)
+    assert_true(result.output_path is None, "源图缺失不应产出文件")
+    assert_true(not result.meta.get("pixel_processed"), "应标记未处理")
+    assert_true(bool(result.warnings), "应给出缺失警告")
+
+
 def test_toolbox_generate_artwork_passes_optional_nodes() -> None:
     import galgame_toolkit.toolbox.service as service_module
     from galgame_toolkit.assets.art.generator import GenerateResult
@@ -2775,6 +2945,15 @@ def test_toolbox_generate_artwork_passes_optional_nodes() -> None:
             inpaint_grow_mask=6,
             upscale_model="upscale2x.pth",
             upscale_scale=2.5,
+            vae_name="sdxl_vae.safetensors",
+            ipadapter_refs=[{"role": "char", "path": "char.png"}],
+            ipadapter_model="ip-adapter_sdxl_vit-h.safetensors",
+            clip_vision="clip_vision_h.safetensors",
+            hires_enabled=True,
+            hires_steps=18,
+            hires_denoise=0.45,
+            hires_scale_by=1.5,
+            hires_method="nearest-exact",
         )
     finally:
         service_module.create_generator_backend = original
@@ -2788,6 +2967,11 @@ def test_toolbox_generate_artwork_passes_optional_nodes() -> None:
     assert_true(request.controlnet_strength == 0.7 and request.controlnet_mode == "prompt", "ControlNet 强度/模式应透传")
     assert_true(request.mask_image == "mask.png" and request.inpaint_grow_mask == 6, "Inpaint 蒙版应透传")
     assert_true(request.upscale_model == "upscale2x.pth" and request.upscale_scale == 2.5, "放大模型/倍数应透传")
+    assert_true(request.vae_name == "sdxl_vae.safetensors", "独立 VAE 应透传")
+    assert_true(request.ipadapter_refs == ({"role": "char", "path": "char.png"},), "IPAdapter 参考应透传")
+    assert_true(request.ipadapter_model == "ip-adapter_sdxl_vit-h.safetensors", "IPAdapter 模型应透传")
+    assert_true(request.clip_vision == "clip_vision_h.safetensors", "CLIP Vision 应透传")
+    assert_true(request.hires_enabled and request.hires_steps == 18 and request.hires_denoise == 0.45, "Hires 参数应透传")
 
 
 def test_toolbox_generate_artwork_null_backend() -> None:
@@ -3251,6 +3435,13 @@ def main() -> None:
         test_comfy_controlnet_without_image_falls_back_to_plain,
         test_comfy_img2img_inpaint_uses_mask_encoder,
         test_comfy_workflow_attaches_upscale,
+        test_comfy_txt2img_attaches_ipadapter,
+        test_comfy_workflow_uses_optional_vae,
+        test_comfy_workflow_hires_second_sampling,
+        test_comfy_img2img_attaches_ipadapter_vae_hires,
+        test_generate_request_serializes_ipadapter_and_hires,
+        test_pixelize_scales_quantizes_and_fades_white,
+        test_pixelize_missing_source_fails_plainly,
         test_toolbox_generate_artwork_passes_optional_nodes,
         test_toolbox_generate_artwork_null_backend,
         test_nano_banana_backend_missing_credentials_degrades,
