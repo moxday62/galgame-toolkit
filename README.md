@@ -1,6 +1,6 @@
 # Galgame Python 工具库
 
-一个面向 AI 剧情生成与视觉小说开发的 Python 函数库，覆盖剧情节点、分支选项、变量好感度、条件标签、存档回滚、对话回顾、资源注册、演出指令、设置项、插件扩展、基础输入交互和素材探测。当前版本：`0.12.0`。
+一个面向 AI 剧情生成与视觉小说开发的 Python 函数库，覆盖剧情节点、分支选项、变量好感度、条件标签、存档回滚、对话回顾、资源注册、演出指令、设置项、插件扩展、基础输入交互和素材探测。当前版本：`0.14.0`。
 
 > ## ⚠️ 实验原型 · 未经过严谨测试（请先阅读）
 >
@@ -27,8 +27,9 @@ galgame_toolkit/
 ├── events/             # 触发器、事件规则引擎
 ├── story_builder/      # 小说/资料解析、大纲、角色简报、剧本转换与导出
 ├── render/             # 渲染场景适配、渲染器接口、图片缓存、角色后端、NullRenderer 与可选 pygame 预览
-├── rig/                # 部件/网格/面部动作/表情预设/动作片段/姿态求值/动作播放器/弹簧物理/眨眼状态机/离线部件提取/工程流水线/动作曲线
+├── rig/                # 部件/网格/面部动作/表情预设/动作片段/姿态求值/动作播放器/弹簧物理/眨眼状态机/离线部件提取/工程流水线/动作曲线/角色 kit 口径校验
 ├── script_tools/       # 脚本校验、结构分析、存档索引
+├── visual/             # 六族要素规格模型、QA 通道注册表、阈值口径与离线度量（对照 PixelCore 方法论）
 ├── toolbox/            # 可直接调用的高层函数封装
 ├── cli.py              # 无第三方依赖的命令行入口
 └── engine.py           # 对外统一入口
@@ -172,7 +173,7 @@ errors = validate_comfy_workflow(workflow)
 
 ## 文生图（绘图）链路
 
-绘图链路与抠图链路分开：这一层负责「从提示词到出一张素材」，不做前景分割。后端抽象为 `ImageGeneratorBackend`，真实实现可以是本机 ComfyUI、本地扩散进程或在线文生图 API；包内不携带 checkpoint、LoRA 或生成图片。
+绘图链路与抠图链路分开：这一层负责「从提示词到出一张素材」，不做前景分割。后端抽象为 `ImageGeneratorBackend`，真实实现可以是本机 ComfyUI、本地扩散进程、在线文生图 API，或经适配器对接的程序化/Web 渲染引擎；包内不携带 checkpoint、LoRA、引擎或生成图片。
 
 ### 后端与请求参数
 
@@ -181,6 +182,7 @@ errors = validate_comfy_workflow(workflow)
 | `null` | 占位后端，不采样、不产图，只返回请求规格与失败标记 | 已接入 |
 | `comfyui` | 本机 ComfyUI HTTP 工作流。文生图：CheckpointLoaderSimple → CLIPTextEncode（正/负）→ EmptyLatentImage → KSampler → VAEDecode → SaveImage；图生图：LoadImage → VAEEncode（或 VAEEncodeForInpaint）→ KSampler（denoise=重绘强度）→ VAEDecode → SaveImage。可选接入 LoraLoader、LoadControlNetModel + ControlNetApplyAdvanced、UpscaleModelLoader + ImageUpscaleWithModel | 工作流构造/校验/提交/轮询/下载已接入；参考图/控制图/蒙版先上传到 input 目录再引用文件名；真实采样按本机模型适配 |
 | `nano_banana` | 在线图像生成后端（Nano Banana / Gemini Flash Image）：按提示词出立绘、差分、背景、CG 等位图；可携带本地参考图做多模态图生图/角色一致性，HTTP 接口可换端点/模型；LoRA/ControlNet/Inpaint/Upscale 节点链不透传到在线后端 | 接口、凭证读取与诚实降级已落地；未在内网实测真实采样，参考图字段以官方文档为准 |
+| `procedural` | 程序化 / Web 渲染后端：经适配器对接外部程序化引擎（像素游戏/动画/角色表类），按帧规格与通道视图渲染；实时光照、多 pass 通道、分层视差等由引擎侧完成。工具库不内置 WebGL2 引擎，引擎进程/浏览器细节封闭在适配器内 | 后端契约、`ping` 探测与分级降级占位已落地；跨进程引擎对接为后续集成项，未接入时返回失败与明确原因，不伪装出图 |
 
 `GenerateRequest` 字段：`prompt`、`negative_prompt`、`seed`（None 由后端自取）、`width/height`、`steps`、`cfg`、`sampler`、`scheduler`、`checkpoint`、`lora`（LoRA 名）、`lora_strength_model`/`lora_strength_clip`（LoRA 双强度）、`controlnet_name`/`controlnet_image`/`controlnet_strength`/`controlnet_mode`（ControlNet 模型、控制参考图、强度、模式）、`mask_image`/`inpaint_grow_mask`（Inpaint 蒙版与膨胀像素）、`upscale_model`/`upscale_scale`（放大模型与倍数）、`reference_images`（本地参考图路径列表）、`image_strength`（denoise 重绘强度 0~1，越大越偏离参考图）、`meta`。后端不可用、缺节点、模型不可用、超时或下载失败时，`GenerateResult.success=False` 并给出明确 `warnings`，不伪装成已出图。参考图路径本地不存在时，ComfyUI 后端降级为文生图并告警；Nano Banana 后端忽略缺失参考图并在警告中列出。可选节点所需模型未在本机对应目录时，服务端会报缺模型错误，由调用方补模型，工具库不随包携带权重。
 
@@ -204,6 +206,10 @@ galgame-toolkit generate "按线稿生成立绘" --out examples/assets/character
 
 # 调用 Nano Banana 在线模型出图；凭证缺省读环境变量 NANO_BANANA_API_KEY / GEMINI_API_KEY，不落盘；LoRA/ControlNet/Inpaint/放大不透传到在线后端
 galgame-toolkit generate "1girl, silver hair, school uniform, standing" --out examples/assets/characters/heroine --backend nano_banana --width 1024 --height 1536 --model gemini-2.5-flash-image --reference examples/assets/characters/heroine/ref_main.png --image-strength 0.6
+
+# 程序化/Web 渲染途径：适配器在代码层注入（ProceduralEngineAdapter.render 返回 PNG 字节），
+# engine_endpoint 可走环境变量 PROCEDURAL_ENGINE_ENDPOINT；未对接引擎时降级占位，不出图。
+galgame-toolkit generate "像素小镇夜景" --out examples/assets/backgrounds --backend procedural --width 480 --height 270 --engine-kind pixelcore
 ```
 
 ### 调用契约（供编排模型遵循）
@@ -961,6 +967,43 @@ print(report.ok, report.missing_images, report.missing_audio)
 ```
 
 支持探测的图片扩展名：`.png`、`.jpg`、`.jpeg`、`.webp`、`.svg`；音频按 Manifest 路径检查存在性。图片素材覆盖角色立绘/服装、背景、CG 和 UI 对话框底图、边框、名字框、选项按钮。
+
+### 视觉规格与 QA 度量（`visual/`）
+
+对照开源项目 PixelCore 的方法论，把画面/角色表拆解口径结构化为纯 Python 数据模型与离线度量，不内置 WebGL2 着色器：
+
+- **六族要素**：`PlaneSpec`（深度平面/视差/雾占比/细节层级）、`ShapeSpec`（轮廓/边缘/重复配方）、`FormSpec`（形体/法线/深度偏移/u-v）、`MaterialSpec`（斜坡/重复单元/光照响应/投影）、`LightSpec`（主光/补光/灯体/投影/雾/反射/光泽/透光/辉光）、`MotionSpec`（部件/算子/驱动/周期/振幅/循环长度），汇总为 `FrameSpec`，可 `to_dict / from_dict` 往返；角色表用 `views / cells / parts / loops` 口径。
+- **QA 通道注册表**：`QA_VIEWS` 登记 final/prelut/albedo/normal/depth/emissive/light/occluder/material/shadow/occlusion/fog/bloom 共 13 通道，各标注要素族与检查项；`FAMILY_VIEWS` 给出族→通道归属。
+- **离线度量**：`isolated_pixel_share`（孤立像素占比，上限 1%）、`unique_color_count`（色数，调色板上限 256）、`palette_within_budget`；`frames_reproducible` 校验同 seed/同 t 采样字节一致。阈值常量集中在 `galgame_toolkit.visual.checks`，工程层可按题材覆盖。
+
+```python
+from galgame_toolkit.visual import FrameSpec, PlaneSpec, QA_VIEWS, isolated_pixel_share
+
+spec = FrameSpec(deliverable="still", planes=[PlaneSpec("sky", "夜空", depth_band=0.05)])
+```
+
+### 角色 kit 口径校验（`rig/kit.py`）
+
+对照 PixelCore figure kit 规则，把角色表与运动的质量口径结构化为纯 Python 模型与离线度量，不绑定具体骨骼后端：
+
+- **转面视图**：`standard_views(n)` 给出 4/5/8 列标准视图（正面 / 四分之三 / 侧面 / 背面…），`ViewSpec` 记录视角与偏航角，可序列化往返；
+- **步态参数**：`GaitSpec` 描述走/跑的站位占比、半步幅、起伏、抬脚、摆臂、前倾与步速（按身高 H 归一化），`validate_gait` 对照 §5 区间给出越界告警，`stride_phase` 取步态相位；
+- **接触阴影**：`ContactShadowSpec` 记录落地软阴影宽度、层数与基础不透明度；随离地高度收缩淡化，达到 1.5 倍宽度消失，`effective_alpha` 输出淡化后不透明度；
+- **尺寸/头身比**：`check_figure_size` 校验身高下限、头占比下限，区分主角 / 人群 / 特写；
+- **逐 tick 不跳变**：`PoseFrame` 记录包围盒与视线快照，`check_no_pop` 度量相邻帧包围盒宽/高变化、视线位移与最长静止帧，对照 §13 带宽；
+- **循环无缝**：`check_loop_seam` 比较循环片段首末帧姿态量（位移/旋转/缩放/透明度/面部），超差记告警。
+
+```python
+from galgame_toolkit.rig.kit import GaitSpec, validate_gait, check_no_pop, PoseFrame
+
+walk = GaitSpec("walk", stance=0.66, half_stride=0.18, bob=1.0,
+                foot_lift=0.06, arm_swing=0.38, lean=0.08, speed=1.2)
+assert validate_gait(walk) == []
+
+frames = [PoseFrame(box=(0, 0, 20, 30), look=(0, 0), key="a") for _ in range(5)]
+report = check_no_pop(frames)
+assert report.passed
+```
 
 ### 已接入的基础交互
 

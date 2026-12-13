@@ -11,6 +11,10 @@ from .nano_banana_generator import (
     NanoBananaProfile,
     get_nano_banana_profile,
 )
+from .procedural_generator import (
+    ProceduralEngineAdapter,
+    ProceduralGeneratorBackend,
+)
 from .pipeline import ArtPipeline, ArtPipelineReport
 from .placeholders import placeholder_background_svg, placeholder_character_svg, write_placeholder
 from .vision_adapters import (
@@ -63,6 +67,8 @@ __all__ = [
     "NullImageGeneratorBackend",
     "ComfyUIGeneratorBackend",
     "NanoBananaGeneratorBackend",
+    "ProceduralGeneratorBackend",
+    "ProceduralEngineAdapter",
     "NanoBananaProfile",
     "get_nano_banana_profile",
     "placeholder_character_svg",

@@ -137,6 +137,24 @@ from galgame_toolkit.rig import (
     split_headdress_ears,
 )
 from galgame_toolkit.ui.input_event import InputEvent
+from galgame_toolkit.visual import (
+    QA_VIEWS,
+    FAMILY_VIEWS,
+    FormSpec,
+    FrameSpec,
+    LightSpec,
+    MaterialSpec,
+    MotionSpec,
+    PlaneSpec,
+    ShapeSpec,
+    CheckReport,
+    CheckResult,
+    PALETTE_COLORS_MAX,
+    isolated_pixel_share,
+    frames_reproducible,
+    palette_within_budget,
+    unique_color_count,
+)
 from galgame_toolkit.ui.choice_layout import ChoiceLayout
 from galgame_toolkit.ui.menu import MainMenu
 
@@ -1770,6 +1788,136 @@ def test_thin_eye_layers_warns_instead_of_silent() -> None:
     )
 
 
+def test_visual_spec_round_trip() -> None:
+    """六族要素规格可序列化往返；非法种类被拒绝。"""
+
+    scene = FrameSpec(
+        deliverable="still",
+        frame="夜宿残柱下的小屋",
+        planes=[
+            PlaneSpec("sky", "夜空", depth_band=0.05, haze_share=0.4, detail_level="low"),
+            PlaneSpec("hill", "暗坡", depth_band=0.55, parallax=0.2, haze_share=0.1),
+        ],
+        shapes=[ShapeSpec("hill_silhouette", edge="soft")],
+        forms=[FormSpec("plane", normal=(0.0, 0.0, 1.0), depth_offset=0.1)],
+        materials=[MaterialSpec(ramp=[12, 40, 90], repeat_unit="stone", direction="up")],
+        lights=[LightSpec("key", azimuth=30.0, elevation=40.0, color=(1.0, 0.9, 0.8))],
+        motions=[MotionSpec("flag", "wave", driver="wind", period=2.0, amplitude=0.3)],
+        palette=[0x123456, 0xABCDEF],
+        format="480x270",
+    )
+    restored = FrameSpec.from_dict(scene.to_dict())
+    assert_true(restored == scene, "场景规格往返应保持字段一致")
+    assert_true(restored.planes[1].parallax == 0.2, "平面视差应保留")
+
+    character = FrameSpec(
+        deliverable="character",
+        views=["front", "three_quarter", "side", "back"],
+        cells=["walk_1", "walk_2", "walk_3", "walk_4"],
+        parts=["hair", "body", "face"],
+        loops=["walk"],
+    )
+    char_restored = FrameSpec.from_dict(character.to_dict())
+    assert_true(char_restored == character, "角色规格往返应保持字段一致")
+    assert_true(char_restored.views[0] == "front", "角色视图应保留")
+
+    try:
+        FormSpec("bogus")
+        assert_true(False, "非法形体种类应抛 ValueError")
+    except ValueError:
+        pass
+    try:
+        FrameSpec(deliverable="movie")
+        assert_true(False, "非法交付物种类应抛 ValueError")
+    except ValueError:
+        pass
+
+
+def test_visual_qa_views_registered() -> None:
+    """QA 通道注册表完整，族归属与引用通道自洽。"""
+
+    expected = {
+        "final", "prelut", "albedo", "normal", "depth", "emissive",
+        "light", "occluder", "material", "shadow", "occlusion", "fog", "bloom",
+    }
+    assert_true(set(QA_VIEWS) == expected, "应登记 13 个 QA 通道")
+    for name, entry in QA_VIEWS.items():
+        assert_true(entry["family"] in FAMILY_VIEWS, f"{name} 要素族归属未知")
+        assert_true(isinstance(entry["checks"], list) and entry["checks"], f"{name} 缺检查项")
+    for family, views in FAMILY_VIEWS.items():
+        for view in views:
+            assert_true(view in QA_VIEWS, f"族 {family} 引用的 {view} 未注册")
+
+
+def test_visual_thresholds_coherent() -> None:
+    """阈值口径边界合理、与 PixelCore 上限一致。"""
+
+    assert_true(0 < PALETTE_COLORS_MAX <= 256, "调色板上限应为 256")
+    assert_true(palette_within_budget(200), "200 色应在预算内")
+    assert_true(not palette_within_budget(300), "300 色应超预算")
+    report = CheckReport(
+        (
+            CheckResult("ok", True, "通过"),
+            CheckResult("bad", False, "未通过", severity="error"),
+        )
+    )
+    assert_true(not report.passed, "存在 error 失败时整体不通过")
+    assert_true(len(report.failures) == 1, "失败项应被汇总")
+
+
+def test_visual_isolated_pixel_and_palette_metric() -> None:
+    """孤立像素占比与色数度量：纯色图孤立为 0，棋盘色数可测。"""
+
+    if skip_if_missing_image(__name__):
+        return
+    import numpy as np
+
+    solid = np.full((20, 20, 3), (120, 120, 120), dtype=np.uint8)
+    assert_true(abs(isolated_pixel_share(solid)) < 1e-9, "纯色图不应有孤立像素")
+    assert_true(unique_color_count(solid) == 1, "纯色图色数应为 1")
+
+    checker = np.zeros((20, 20, 3), dtype=np.uint8)
+    checker[::2, ::2] = (200, 30, 30)
+    checker[1::2, 1::2] = (30, 30, 200)
+    colors = unique_color_count(checker)
+    assert_true(colors == 3, f"棋盘格应 3 色（两色 + 黑），实际 {colors}")
+    assert_true(palette_within_budget(colors), "棋盘格色数应在预算内")
+
+
+def test_visual_rgba_color_and_isolated_metric() -> None:
+    """RGBA 真实素材：色数按全通道去重，小图不崩，孤立占比口径统一。"""
+
+    if skip_if_missing_image(__name__):
+        return
+    import numpy as np
+
+    # 4×4 RGBA 16 个互不相同的颜色（R/A 按 0..15 编码）。
+    rgba = np.zeros((4, 4, 4), dtype=np.uint8)
+    codes = np.arange(16, dtype=np.uint8).reshape(4, 4)
+    rgba[..., 0] = codes
+    rgba[..., 3] = codes
+    assert_true(unique_color_count(rgba) == 16, "RGBA 16 色应全部去重计数")
+
+    # 3×3 RGBA 小图：旧实现按 4 通道重排会直接 ValueError。
+    rgba3 = np.full((3, 3, 4), (200, 120, 60, 255), dtype=np.uint8)
+    assert_true(unique_color_count(rgba3) == 1, "纯色 RGBA 色数应为 1")
+    assert_true(abs(isolated_pixel_share(rgba3)) < 1e-9, "纯色 RGBA 不应有孤立像素")
+
+    # 中心一个异色像素：内部可判定区域仅 1×1，孤立占比应为 1.0。
+    arr = np.full((3, 3, 4), (200, 120, 60, 255), dtype=np.uint8)
+    arr[1, 1] = (30, 30, 30, 255)
+    share = isolated_pixel_share(arr)
+    assert_true(abs(share - 1.0) < 1e-9, f"中心异色像素孤立占比应为 1.0，实际 {share}")
+
+
+def test_visual_frame_reproducibility() -> None:
+    """确定性回放：同字节通过，异字节判失败。"""
+
+    assert_true(frames_reproducible(b"abc", b"abc"), "同字节采样应可复现")
+    assert_true(not frames_reproducible(b"abc", b"abd"), "异字节采样不应判可复现")
+
+
+
 def test_extract_diff_feature_accepts_float01_and_validates_shape() -> None:
     """float32 0~1 输入应自动升位出掩码；形状不符应抛 TypeError，不静默全透明。"""
 
@@ -1915,6 +2063,265 @@ def test_null_generator_backend_does_not_fake_image() -> None:
     assert_true(result.success is False, "占位后端不应伪造出图")
     assert_true(result.output_path is None, "占位后端不应返回图片路径")
     assert_true("pixel_generated" in result.meta, "结果应记录未生成像素")
+
+
+def test_kit_standard_views_and_round_trip() -> None:
+    """标准转面表视图集合可用；ViewSpec 可序列化往返；非法列数被拒绝。"""
+
+    from galgame_toolkit.rig.kit import standard_views, ViewSpec
+
+    v4 = standard_views(4)
+    assert_true(v4 == ("front", "three_quarter", "side", "back"), "4 列转面表应为正/四分之三/侧/背")
+    assert_true(len(standard_views(5)) == 5, "5 列应含后侧四分之三")
+    assert_true(len(standard_views(8)) == 8, "8 列应全周")
+
+    view = ViewSpec("side", 0.0, "侧面")
+    restored = ViewSpec.from_dict(view.to_dict())
+    assert_true(restored == view, "视图规格往返应一致")
+
+    try:
+        standard_views(3)
+        assert_true(False, "非法视图列数应抛 ValueError")
+    except ValueError:
+        pass
+
+
+def test_kit_gait_spec_validates_range() -> None:
+    """步态参数对照 §5 区间校验；相位归一化；非法步态被拒绝。"""
+
+    from galgame_toolkit.rig.kit import GaitSpec, validate_gait
+
+    walk = GaitSpec(
+        kind="walk", stance=0.66, half_stride=0.18, bob=1.0,
+        foot_lift=0.06, arm_swing=0.38, lean=0.08, speed=1.2,
+    )
+    assert_true(validate_gait(walk) == [], "合法行走步态不应告警")
+    phase = walk.stride_phase(1.5, 2.0)
+    assert_true(0.0 <= phase < 1.0, "步态相位应归一化到 0~1")
+
+    bad = GaitSpec(
+        kind="walk", stance=0.9, half_stride=0.5, bob=3.0,
+        foot_lift=0.3, arm_swing=0.9, lean=0.5, speed=3.0,
+    )
+    warns = validate_gait(bad)
+    assert_true(len(warns) >= 3, "越界步态应给出多条告警")
+
+    run = GaitSpec(
+        kind="run", stance=0.42, half_stride=0.30, bob=0.0,
+        foot_lift=0.15, arm_swing=0.38, lean=0.14, speed=6.7,
+    )
+    assert_true(validate_gait(run) == [], "合法跑步步态不应告警")
+
+    try:
+        GaitSpec("hop", stance=0.5, half_stride=0.2, bob=0.0, foot_lift=0.1, arm_swing=0.3, lean=0.1, speed=1.0)
+        assert_true(False, "非法步态应抛 ValueError")
+    except ValueError:
+        pass
+
+
+def test_kit_contact_shadow_fades_with_lift() -> None:
+    """接触阴影随离地高度收缩淡化；达到 1.5 倍宽度消失。"""
+
+    from galgame_toolkit.rig.kit import ContactShadowSpec
+
+    ground = ContactShadowSpec(width=20.0, lift=0.0)
+    assert_true(ground.visible(), "落地时阴影应可见")
+    assert_true(abs(ground.scale() - 1.0) < 1e-9, "落地收缩比应为 1")
+    assert_true(abs(ground.effective_alpha() - 0.5) < 1e-9, "落地不透明度应取基础值")
+
+    mid = ContactShadowSpec(width=20.0, lift=10.0)
+    assert_true(0.0 < mid.scale() < 1.0, "半高时应部分收缩")
+    assert_true(mid.effective_alpha() < ground.effective_alpha(), "抬升后不透明度应下降")
+
+    high = ContactShadowSpec(width=20.0, lift=31.0)
+    assert_true(not high.visible(), "超过 1.5 倍宽度应不可见")
+    assert_true(high.scale() == 0.0 and high.effective_alpha() == 0.0, "消失时收缩比与不透明度应为 0")
+
+
+def test_kit_figure_size_check() -> None:
+    """身高与头身比下限校验；人群不查头占比；特写有额外下限。"""
+
+    from galgame_toolkit.rig.kit import check_figure_size
+
+    assert_true(check_figure_size(30, 0.32, "hero") == [], "达标主角不应告警")
+    warns = check_figure_size(10, 0.20, "hero")
+    assert_true(any("身高" in w for w in warns), "身高不足应告警")
+    assert_true(any("头占比" in w for w in warns), "头占比不足应告警")
+
+    assert_true(check_figure_size(30, 0.20, "crowd") == [], "人群角色不查头占比")
+    closeup = check_figure_size(30, 0.50, "closeup")
+    assert_true(any("特写" in w for w in closeup), "特写角色低于 40 px 应告警")
+
+
+def test_kit_no_pop_band() -> None:
+    """逐 tick 不跳变度量：平稳帧通过；宽跳变/眼动超带宽失败。"""
+
+    from galgame_toolkit.rig.kit import PoseFrame, check_no_pop
+
+    steady = [PoseFrame(box=(0, 0, 20, 30), look=(0, 0), key="a") for _ in range(5)]
+    rep = check_no_pop(steady)
+    assert_true(rep.passed, "平稳帧序列应通过 no-pop")
+    assert_true(rep.max_width_step == 0 and rep.longest_still == 4, "平稳序列无包围盒跳变")
+
+    jump = [PoseFrame(box=(0, 0, 20, 30), key="a"), PoseFrame(box=(0, 0, 30, 30), key="b")]
+    rep2 = check_no_pop(jump)
+    assert_true(not rep2.passed, "宽跳变超带宽应失败")
+    assert_true(rep2.max_width_step == 10, "宽变化应记为 10 px")
+
+    eye = [PoseFrame(box=(0, 0, 20, 30), look=(0, 0), key="a"), PoseFrame(box=(0, 0, 20, 30), look=(5, 0), key="b")]
+    rep3 = check_no_pop(eye)
+    assert_true(not rep3.passed, "视线位移超带宽应失败")
+    assert_true(rep3.max_eye_travel == 5, "视线位移应记为 5 px")
+
+
+def test_kit_loop_seam_check() -> None:
+    """循环片段首末帧姿态一致性校验；非循环片段直接通过。"""
+
+    from galgame_toolkit.rig.kit import check_loop_seam
+
+    def _kf(time: float, ox: float = 0.0, look_x: float = 0.0) -> MotionKeyframe:
+        key = MotionKeyframe(time=time, offset=(ox, 0.0))
+        key.face.look_x = look_x
+        return key
+
+    closed = MotionClip(
+        "walk", "行走", loop=True,
+        frames=[_kf(0.0, ox=1.0, look_x=0.2), _kf(1.0, ox=1.0, look_x=0.2)],
+    )
+    assert_true(check_loop_seam(closed) == [], "首尾一致的循环应通过")
+
+    seam = MotionClip(
+        "walk", "行走", loop=True,
+        frames=[_kf(0.0, ox=1.0), _kf(1.0, ox=3.0)],
+    )
+    warns = check_loop_seam(seam)
+    assert_true(any("offset_x" in w for w in warns), "首尾位移不一致应告警")
+
+    static = MotionClip("idle", "待机", loop=False, frames=[_kf(0.0), _kf(1.0)])
+    assert_true(check_loop_seam(static) == [], "非循环片段不做无缝校验")
+
+    bare = MotionClip("bare", "无面部", loop=True, frames=[_kf(0.0), _kf(1.0)])
+    bare.frames[0].face = None  # type: ignore[assignment]
+    bare.frames[1].face = None  # type: ignore[assignment]
+    assert_true(check_loop_seam(bare) == [], "空面部关键帧应容错不崩溃")
+
+
+def test_procedural_backend_degrades_without_engine() -> None:
+    """未对接程序化引擎时分级降级：无引擎 / 有端点无适配器 / 适配器失败 / 空结果，均不伪造出图。"""
+
+    from galgame_toolkit.assets import GenerateRequest
+    from galgame_toolkit.assets.art.procedural_generator import ProceduralGeneratorBackend
+
+    # 1. 无适配器、无端点：引擎不可用。
+    bare = ProceduralGeneratorBackend()
+    assert_true(bare.ping() is False, "未对接引擎时探测应为 False")
+    res = bare.generate(GenerateRequest(prompt="程序化场景"), "tests/generator_test")
+    assert_true(res.success is False, "无引擎不应出图")
+    assert_true(res.output_path is None, "无引擎不应返回路径")
+    assert_true(res.meta["reason"] == "engine_unavailable", "原因应记为 engine_unavailable")
+
+    # 2. 配了端点但未注入适配器：跨进程对接未接入。
+    endpoint_only = ProceduralGeneratorBackend(engine_endpoint="http://127.0.0.1:8200")
+    assert_true(endpoint_only.ping() is True, "配置端点后探测应视为具备对接条件")
+    res = endpoint_only.generate(GenerateRequest(prompt="程序化场景"), "tests/generator_test")
+    assert_true(res.success is False, "缺适配器不应出图")
+    assert_true(res.meta["reason"] == "adapter_not_available", "原因应记为 adapter_not_available")
+
+    # 3. 适配器抛错：adapter_failed。
+    class _BoomAdapter:
+        def render(self, request, spec):
+            raise RuntimeError("engine down")
+
+    boom = ProceduralGeneratorBackend(adapter=_BoomAdapter(), engine_kind="pixelcore")
+    res = boom.generate(GenerateRequest(prompt="程序化场景"), "tests/generator_test")
+    assert_true(res.success is False, "适配器失败不应出图")
+    assert_true(res.meta["reason"] == "adapter_failed", "原因应记为 adapter_failed")
+
+    # 4. 适配器返回空：empty_result。
+    class _EmptyAdapter:
+        def render(self, request, spec):
+            return b""
+
+    empty = ProceduralGeneratorBackend(adapter=_EmptyAdapter())
+    res = empty.generate(GenerateRequest(prompt="程序化场景"), "tests/generator_test")
+    assert_true(res.success is False, "空结果不应出图")
+    assert_true(res.meta["reason"] == "empty_result", "原因应记为 empty_result")
+
+
+def test_procedural_backend_adapter_renders_and_passes_spec() -> None:
+    """注入适配器后真实落盘；帧规格与通道视图从请求 meta 透传。"""
+
+    import tempfile
+    from galgame_toolkit.assets import GenerateRequest
+    from galgame_toolkit.assets.art.procedural_generator import ProceduralGeneratorBackend
+
+    captured: dict = {}
+
+    class _FakeAdapter:
+        def render(self, request, spec):
+            captured["request"] = request
+            captured["spec"] = spec
+            return b"\x89PNG\r\n\x1a\n-fake-bytes"
+
+    backend = ProceduralGeneratorBackend(adapter=_FakeAdapter(), engine_kind="pixelcore")
+    spec_dict = {"deliverable": "character", "views": ["front", "side"]}
+    request = GenerateRequest(
+        prompt="角色表",
+        seed=7,
+        meta={"frame_spec": spec_dict, "views": ["front", "side", "back"]},
+    )
+
+    with tempfile.TemporaryDirectory() as tmp:
+        result = backend.generate(request, tmp)
+        assert_true(result.success is True, "适配器成功应标记出图")
+        assert_true(result.output_path is not None, "应返回落盘路径")
+        assert_true(result.output_path.exists(), "PNG 应已写入磁盘")
+        assert_true(result.meta["source"] == "procedural", "来源应记为 procedural")
+        assert_true(result.meta["engine_kind"] == "pixelcore", "应记录引擎种类")
+        assert_true(result.meta["views"] == ["front", "side", "back"], "视图应透传到 meta")
+
+    assert_true(captured["spec"] == spec_dict, "帧规格应原样交给适配器")
+    assert_true(captured["request"].meta["views"] == ["front", "side", "back"], "请求应携带视图")
+
+
+def test_toolbox_generate_artwork_wires_procedural() -> None:
+    """服务层应把程序化引擎参数与规格透传到后端构造。"""
+
+    import galgame_toolkit.toolbox.service as service_module
+    from galgame_toolkit.assets.art.generator import GenerateResult
+    from galgame_toolkit.toolbox import generate_artwork
+
+    captured: dict = {}
+
+    class _FakeBackend:
+        key = "procedural"
+
+        def generate(self, request, output_dir):
+            captured["request"] = request
+            return GenerateResult(output_path=None, backend_key="procedural", success=False)
+
+    original = service_module.create_generator_backend
+    service_module.create_generator_backend = lambda *a, **k: (captured.update(k) or _FakeBackend())
+    try:
+        result = generate_artwork(
+            "程序化场景",
+            "tests/generator_test",
+            backend_key="procedural",
+            frame_spec={"deliverable": "still"},
+            views=["final", "light"],
+            engine_kind="pixelcore",
+        )
+    finally:
+        service_module.create_generator_backend = original
+
+    assert_true(captured.get("engine_kind") == "pixelcore", "引擎种类应透传到后端构造")
+    assert_true(captured.get("adapter") is None, "未注入适配器时应透传 None")
+    request = captured.get("request")
+    assert_true(request is not None, "服务层应构造生成请求")
+    assert_true(request.meta["frame_spec"] == {"deliverable": "still"}, "帧规格应进请求 meta")
+    assert_true(request.meta["views"] == ["final", "light"], "视图应进请求 meta")
+    assert_true(result.success is False, "占位后端应标记失败")
+
 
 
 def test_comfy_txt2img_workflow_contains_required_nodes() -> None:
@@ -2567,6 +2974,24 @@ def test_cli_validate_and_probe_commands() -> None:
     assert_true(code == 0, "CLI 资源清单入口应返回 0")
 
 
+def test_cli_procedural_backend_degrades_without_engine() -> None:
+    """CLI 选择 procedural 后端：未对接引擎时返回失败退出码，不落盘图片。"""
+
+    import tempfile
+    from galgame_toolkit.cli import run
+
+    with tempfile.TemporaryDirectory() as tmp:
+        code = run([
+            "generate", "程序化场景",
+            "--out", tmp,
+            "--backend", "procedural",
+            "--engine-kind", "pixelcore",
+        ])
+        assert_true(code == 1, "未对接引擎应返回失败退出码")
+        produced = list(Path(tmp).glob("*.png"))
+        assert_true(produced == [], "降级占位不应落盘 PNG")
+
+
 def test_toolbox_high_level_calls_work() -> None:
     script_path = Path(__file__).parent.parent / "examples" / "scripts" / "prologue.json"
     manifest_path = Path(__file__).parent.parent / "examples" / "manifest.json"
@@ -2666,6 +3091,15 @@ def main() -> None:
         test_variable_report_detects_type_conflicts,
         test_condition_report_detects_constant_and_semantic_rules,
         test_null_generator_backend_does_not_fake_image,
+        test_kit_standard_views_and_round_trip,
+        test_kit_gait_spec_validates_range,
+        test_kit_contact_shadow_fades_with_lift,
+        test_kit_figure_size_check,
+        test_kit_no_pop_band,
+        test_kit_loop_seam_check,
+        test_procedural_backend_degrades_without_engine,
+        test_procedural_backend_adapter_renders_and_passes_spec,
+        test_toolbox_generate_artwork_wires_procedural,
         test_comfy_txt2img_workflow_contains_required_nodes,
         test_generate_request_carries_reference_images,
         test_comfy_img2img_workflow_loads_reference_and_encodes,
@@ -2757,6 +3191,7 @@ def main() -> None:
         test_default_factories_build_standalone_objects,
         test_resource_resolver_maps_registered_assets,
         test_cli_validate_and_probe_commands,
+        test_cli_procedural_backend_degrades_without_engine,
         test_toolbox_high_level_calls_work,
         test_build_render_scene_collects_rig_poses,
         test_asset_probe_reports_missing_local_images,
@@ -2787,6 +3222,12 @@ def main() -> None:
         test_lid_layer_not_faded_on_half_close,
         test_iris_seed_adapts_non_blue_eye,
         test_thin_eye_layers_warns_instead_of_silent,
+        test_visual_spec_round_trip,
+        test_visual_qa_views_registered,
+        test_visual_thresholds_coherent,
+        test_visual_isolated_pixel_and_palette_metric,
+        test_visual_rgba_color_and_isolated_metric,
+        test_visual_frame_reproducibility,
     ]
     for test in tests:
         test()

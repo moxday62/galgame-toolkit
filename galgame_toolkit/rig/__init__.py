@@ -28,6 +28,27 @@ from .player import MotionPlayer, PlayerState
 from .pose import PartPose, SkeletonEvaluator
 from .repository import RigProjectRepository
 from .state import BlinkController, RigRuntimeState
+from .kit import (
+    BOX_H_STEP_MAX,
+    BOX_W_STEP_MAX,
+    BODY_PX_MIN,
+    CONTACT_WIDTH_BIPED,
+    EYE_STEP_MAX,
+    FACE_PX_MIN,
+    HEAD_SHARE_MIN,
+    IDLE_STILL_MAX,
+    ContactShadowSpec,
+    GaitSpec,
+    NoPopReport,
+    PoseFrame,
+    STANDARD_VIEW_SETS,
+    ViewSpec,
+    check_figure_size,
+    check_loop_seam,
+    check_no_pop,
+    standard_views,
+    validate_gait,
+)
 
 __all__ = [
     "CharacterRig",
@@ -74,4 +95,23 @@ __all__ = [
     "thinking_drift",
     "spring_targets",
     "spring_impulses",
+    "ContactShadowSpec",
+    "GaitSpec",
+    "NoPopReport",
+    "PoseFrame",
+    "ViewSpec",
+    "STANDARD_VIEW_SETS",
+    "BODY_PX_MIN",
+    "FACE_PX_MIN",
+    "HEAD_SHARE_MIN",
+    "CONTACT_WIDTH_BIPED",
+    "BOX_W_STEP_MAX",
+    "BOX_H_STEP_MAX",
+    "EYE_STEP_MAX",
+    "IDLE_STILL_MAX",
+    "check_figure_size",
+    "check_loop_seam",
+    "check_no_pop",
+    "standard_views",
+    "validate_gait",
 ]

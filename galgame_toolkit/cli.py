@@ -109,11 +109,13 @@ def build_parser() -> argparse.ArgumentParser:
     generate_parser = subparsers.add_parser("generate", help="调用绘图后端生成素材")
     generate_parser.add_argument("prompt", help="正向提示词")
     generate_parser.add_argument("--out", required=True, help="输出目录")
-    generate_parser.add_argument("--backend", choices=["auto", "comfyui", "nano_banana", "null"], default="null")
+    generate_parser.add_argument("--backend", choices=["auto", "comfyui", "nano_banana", "procedural", "null"], default="null")
     generate_parser.add_argument("--url", default="http://127.0.0.1:8188", help="ComfyUI 服务地址")
     generate_parser.add_argument("--endpoint", default=None, help="Nano Banana/Gemini 接口地址（缺省用环境变量或默认端点）")
     generate_parser.add_argument("--api-key", default=None, help="在线模型 API 凭证（缺省读 NANO_BANANA_API_KEY / GEMINI_API_KEY，不落盘）")
     generate_parser.add_argument("--model", default=None, help="在线模型标识，缺省用后端默认模型")
+    generate_parser.add_argument("--engine-kind", default="generic", help="程序化/Web 引擎种类标识（仅 procedural 后端）")
+    generate_parser.add_argument("--engine-endpoint", default=None, help="程序化引擎端点（缺省读环境变量 PROCEDURAL_ENGINE_ENDPOINT，仅 procedural 后端）")
     generate_parser.add_argument("--checkpoint", default=None, help="checkpoint 名称")
     generate_parser.add_argument("--negative", default="", help="负向提示词")
     generate_parser.add_argument("--width", type=int, default=1024)
@@ -321,6 +323,8 @@ def run(argv: Sequence[str] | None = None) -> int:
             endpoint=args.endpoint,
             api_key=args.api_key,
             model=args.model,
+            engine_kind=args.engine_kind,
+            engine_endpoint=args.engine_endpoint,
         )
         print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
         return 0 if result.success else 1

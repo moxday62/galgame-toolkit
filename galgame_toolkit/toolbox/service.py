@@ -22,6 +22,7 @@ from ..assets.art import (
     NanoBananaGeneratorBackend,
     NanoBananaProfile,
     get_nano_banana_profile,
+    ProceduralGeneratorBackend,
     NullImageGeneratorBackend,
     NullMattingBackend,
     RembgBackend,
@@ -421,10 +422,14 @@ def create_generator_backend(
     endpoint: str | None = None,
     api_key: str | None = None,
     model: str | None = None,
+    engine_endpoint: str | None = None,
+    engine_kind: str = "generic",
+    adapter: Any = None,
 ) -> ImageGeneratorBackend:
     """按 key 创建绘图后端；未知后端回退占位后端。
 
-    支持 ``comfyui``（本机工作流）、``nano_banana``（在线 Gemini 图像模型）；
+    支持 ``comfyui``（本机工作流）、``nano_banana``（在线 Gemini 图像模型）、
+    ``procedural``（程序化/Web 渲染，经适配器对接外部引擎，未接入时降级占位）；
     其余或未接入时返回空后端。
     """
 
@@ -432,6 +437,12 @@ def create_generator_backend(
         return ComfyUIGeneratorBackend(base_url=base_url, checkpoint=checkpoint)
     if backend_key == "nano_banana":
         return NanoBananaGeneratorBackend(endpoint=endpoint, api_key=api_key, model=model or "gemini-2.5-flash-image")
+    if backend_key == "procedural":
+        return ProceduralGeneratorBackend(
+            engine_endpoint=engine_endpoint,
+            engine_kind=engine_kind,
+            adapter=adapter,
+        )
     return NullImageGeneratorBackend()
 
 
@@ -465,12 +476,21 @@ def generate_artwork(
     endpoint: str | None = None,
     api_key: str | None = None,
     model: str | None = None,
+    frame_spec: Any = None,
+    views: list[str] | tuple[str, ...] | None = None,
+    engine_endpoint: str | None = None,
+    engine_kind: str = "generic",
+    adapter: Any = None,
 ) -> GenerateResult:
     """调用绘图后端生成一张素材并落到 output_dir。
 
     ``reference_images`` 为本地参考图路径列表（图生图/角色一致性）；``image_strength``
     为参考图重绘强度（denoise，0~1）。可选接入 LoRA、ControlNet 控制条件、Inpaint
     局部重绘蒙版与放大模型；后端不可用或未接入时返回 `success=False` 与明确警告。
+
+    ``procedural`` 后端经适配器对接外部程序化/Web 引擎；``frame_spec`` 为帧规格
+    （FrameSpec 或其字典），``views`` 为目标通道视图，``engine_endpoint``/``adapter``
+    用于定位引擎；未接入时降级占位，不伪造出图。
     """
 
     request = GenerateRequest(
@@ -497,6 +517,10 @@ def generate_artwork(
         upscale_scale=upscale_scale,
         reference_images=tuple(reference_images),
         image_strength=image_strength,
+        meta={
+            "frame_spec": frame_spec,
+            "views": list(views) if views else None,
+        },
     )
     backend = create_generator_backend(
         backend_key,
@@ -505,6 +529,9 @@ def generate_artwork(
         endpoint=endpoint,
         api_key=api_key,
         model=model,
+        engine_endpoint=engine_endpoint,
+        engine_kind=engine_kind,
+        adapter=adapter,
     )
     return backend.generate(request, output_dir)
 
@@ -525,6 +552,15 @@ def generator_backend_summary() -> dict[str, list[dict[str, Any]]]:
             "notes": "优先使用本机后端；服务不可用时回退在线或空后端。",
         },
         nano,
+        {
+            "backend_key": "procedural",
+            "display_name": "程序化 / Web 渲染引擎",
+            "source_type": "procedural_engine",
+            "capability": "经适配器对接外部程序化/Web 引擎（如像素游戏/动画/角色表引擎），按帧规格与通道视图渲染；实时光照、多 pass 通道、分层视差等由引擎侧完成",
+            "runtime_requirement": "已注入引擎适配器，或配置程序化引擎端点；浏览器/渲染环境按引擎要求具备",
+            "maturity": "contract-ready",
+            "notes": "本工具库不内置 WebGL2 引擎；未接入时降级占位，不伪装出图。跨进程引擎对接为后续集成项。",
+        },
         {
             "backend_key": "null",
             "display_name": "空后端（占位）",
