@@ -34,6 +34,7 @@ from .toolbox.service import (
     load_script,
     overview_script,
     pixelize_asset,
+    assess_image_quality,
     probe_resources,
     render_backend_summary,
     validate_rig_project,
@@ -191,6 +192,10 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="锁定色板十六进制色，可重复传入；不传则不做量化",
     )
+
+    visual_parser = subparsers.add_parser("visual-check", help="对本地图片跑离线视觉 QA（孤立像素/色数预算）")
+    visual_parser.add_argument("image", help="待检查图片路径")
+    visual_parser.add_argument("--budget", type=int, default=256, help="调色板色数预算上限")
 
     return parser
 
@@ -421,12 +426,27 @@ def run(argv: Sequence[str] | None = None) -> int:
         print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
         return 0 if result.output_path is not None else 1
 
+    if args.command == "visual-check":
+        report = assess_image_quality(args.image, palette_budget=args.budget)
+        print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
+        return 0 if report.passed else 1
+
     parser.print_help()
     return 2
 
 
 def main() -> None:
-    sys.exit(run())
+    try:
+        sys.exit(run())
+    except Exception as exc:  # noqa: BLE001 - CLI 出口统一兜底，不把堆栈甩给用户
+        print(
+            json.dumps(
+                {"ok": False, "error": type(exc).__name__, "message": str(exc)},
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        sys.exit(1)
 
 
 if __name__ == "__main__":

@@ -2869,7 +2869,8 @@ def test_generate_request_serializes_ipadapter_and_hires() -> None:
     assert_true(data["hires_enabled"] and data["hires_steps"] == 18 and data["hires_denoise"] == 0.45, "序列化保留 Hires 参数")
 
 
-def test_pixelize_scales_quantizes_and_fades_white() -> None:
+def test_pixelize_parameter_matrix() -> None:
+    """palette 传/不传 × white_bg 开/关 四组合，覆盖无量化主路径（P0 回归）。"""
     if skip_if_missing_image(__name__):
         return
     from PIL import Image
@@ -2885,21 +2886,39 @@ def test_pixelize_scales_quantizes_and_fades_white() -> None:
         arr[:, 10:, 3] = 255
         Image.fromarray(arr, "RGBA").save(src)
 
-        dst = Path(directory) / "out.png"
         palette = ["#1E241E", "#3E5A3A", "#FFFFFF"]
-        result = pixelize_image(src, dst, size=8, white_bg=True, palette=palette)
-
-        assert_true(result.output_path is not None, "应落盘输出")
-        out = np.asarray(Image.open(dst).convert("RGBA"))
-        assert_true(out.shape[:2] == (8, 8), "应缩放到 8x8")
-
         palette_rgb = {tuple(hex_to_rgb(h)) for h in palette}
-        rgb_flat = out[:, :, :3].reshape(-1, 3)
-        unmatched = [tuple(px) for px in rgb_flat if tuple(px) not in palette_rgb]
-        assert_true(not unmatched, f"量化后颜色应落在色板内, 离板: {unmatched[:3]}")
+        combos = [
+            (False, False),  # 无色板、不抠白底
+            (False, True),   # 无色板、抠白底
+            (True, False),   # 有色板、不抠白底
+            (True, True),    # 有色板、抠白底
+        ]
+        for use_palette, white_bg in combos:
+            dst = Path(directory) / f"out_{int(use_palette)}_{int(white_bg)}.png"
+            result = pixelize_image(
+                src,
+                dst,
+                size=8,
+                white_bg=white_bg,
+                palette=palette if use_palette else None,
+            )
+            tag = f"palette={use_palette}, white_bg={white_bg}"
+            assert_true(result.output_path is not None, f"{tag} 应落盘输出")
+            out = np.asarray(Image.open(dst).convert("RGBA"))
+            assert_true(out.dtype == np.uint8, f"{tag} 输出应为 uint8（不能是 float32）")
+            assert_true(out.shape[:2] == (8, 8), f"{tag} 应缩放到 8x8")
 
-        right_alpha = out[:, 4:, 3]
-        assert_true(right_alpha.max() < 200, "纯白背景应渐隐成透明")
+            if use_palette:
+                unmatched = [
+                    tuple(px)
+                    for px in out[:, :, :3].reshape(-1, 3)
+                    if tuple(px) not in palette_rgb
+                ]
+                assert_true(not unmatched, f"{tag} 量化后应落在色板内, 离板: {unmatched[:3]}")
+            if white_bg:
+                right_alpha = out[:, 4:, 3]
+                assert_true(right_alpha.max() < 200, f"{tag} 纯白背景应渐隐成透明")
 
 
 def test_pixelize_missing_source_fails_plainly() -> None:
@@ -2911,6 +2930,37 @@ def test_pixelize_missing_source_fails_plainly() -> None:
     assert_true(result.output_path is None, "源图缺失不应产出文件")
     assert_true(not result.meta.get("pixel_processed"), "应标记未处理")
     assert_true(bool(result.warnings), "应给出缺失警告")
+
+
+def test_assess_image_quality_runs_offline_checks() -> None:
+    if skip_if_missing_image(__name__):
+        return
+    from PIL import Image
+    import numpy as np
+    from galgame_toolkit.toolbox.service import assess_image_quality
+
+    with tempfile.TemporaryDirectory() as directory:
+        src = Path(directory) / "img.png"
+        arr = np.zeros((24, 24, 4), dtype=np.uint8)
+        arr[:, :, :3] = (40, 90, 60)
+        arr[:, :, 3] = 255
+        arr[8:16, 8:16, :3] = (180, 60, 50)
+        Image.fromarray(arr, "RGBA").save(src)
+
+        report = assess_image_quality(src)
+        names = [check.item for check in report.checks]
+        assert_true("孤立像素" in names, "应跑孤立像素占比检查")
+        assert_true("调色板色数" in names, "应跑调色板色数预算检查")
+        payload = report.to_dict()
+        assert_true("passed" in payload and "failures" in payload, "应返回结构化 QA 报告")
+
+
+def test_assess_image_quality_missing_file_plain() -> None:
+    from galgame_toolkit.toolbox.service import assess_image_quality
+
+    report = assess_image_quality(Path("no-such.png"))
+    assert_true(not report.passed, "缺素材应判未通过")
+    assert_true(any("不存在" in check.detail for check in report.checks), "应给出缺失说明")
 
 
 def test_toolbox_generate_artwork_passes_optional_nodes() -> None:
@@ -3440,8 +3490,10 @@ def main() -> None:
         test_comfy_workflow_hires_second_sampling,
         test_comfy_img2img_attaches_ipadapter_vae_hires,
         test_generate_request_serializes_ipadapter_and_hires,
-        test_pixelize_scales_quantizes_and_fades_white,
+        test_pixelize_parameter_matrix,
         test_pixelize_missing_source_fails_plainly,
+        test_assess_image_quality_runs_offline_checks,
+        test_assess_image_quality_missing_file_plain,
         test_toolbox_generate_artwork_passes_optional_nodes,
         test_toolbox_generate_artwork_null_backend,
         test_nano_banana_backend_missing_credentials_degrades,

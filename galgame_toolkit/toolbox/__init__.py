@@ -3,6 +3,7 @@
 from .catalog import ToolEntry, get_tool, list_tools, shared_pipeline, tool_catalog
 from .service import (
     adapt_novel,
+    assess_image_quality,
     analyze_script,
     analyze_conditions,
     analyze_variable_usage,
@@ -31,6 +32,7 @@ from .service import (
     parse_novel_file,
     parse_novel_text,
     probe_resources,
+    pixelize_asset,
     overview_script,
     render_backend_summary,
     get_render_backend,
@@ -55,6 +57,8 @@ __all__ = [
     "collect_script_resources",
     "check_resource_consistency",
     "probe_resources",
+    "pixelize_asset",
+    "assess_image_quality",
     "overview_script",
     "parse_novel_text",
     "parse_novel_file",

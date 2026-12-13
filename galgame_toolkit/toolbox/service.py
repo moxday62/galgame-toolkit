@@ -63,6 +63,13 @@ from ..story_builder.adapter import AdaptResult, NovelAdapter
 from ..story_builder.builder import OutlineBuilder
 from ..story_builder.exporter import StoryExporter
 from ..story_builder.source import NovelParser, SourceDocument
+from ..visual.checks import (
+    PALETTE_COLORS_MAX,
+    CheckReport,
+    CheckResult,
+    check_isolated_pixels,
+    check_palette_budget,
+)
 
 
 def load_script(path: str | Path) -> StoryScript:
@@ -228,6 +235,33 @@ def probe_resources(bundle: ResourceBundle) -> AssetProbeReport:
     """扫描资源包中已登记的本地素材。"""
 
     return AssetProbe(bundle).scan()
+
+
+def assess_image_quality(
+    image_path: str | Path,
+    palette_budget: int = PALETTE_COLORS_MAX,
+) -> CheckReport:
+    """对本地图片跑离线视觉 QA：孤立像素占比与调色板色数预算。
+
+    纯本地度量，不解析 WebGL/多 pass 通道；素材缺失时返回未通过报告，不抛异常。
+    """
+
+    path = Path(image_path)
+    if not path.exists():
+        return CheckReport(
+            checks=(CheckResult("素材存在", False, f"文件不存在：{path}"),)
+        )
+
+    import numpy as np
+    from PIL import Image
+
+    img = np.asarray(Image.open(path).convert("RGBA"))
+    return CheckReport(
+        checks=(
+            check_isolated_pixels(img),
+            check_palette_budget(img, palette_budget),
+        )
+    )
 
 
 def parse_novel_text(text: str, title: str = "未命名小说") -> SourceDocument:

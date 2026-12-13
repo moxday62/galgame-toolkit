@@ -81,7 +81,7 @@ galgame-toolkit catalog --format table
 | 流水线 | 共享对象 | 复用命令/工具 | 说明 |
 | --- | --- | --- | --- |
 | `script-pipeline` | `StoryScript` | `validate`、`analyze`、`resources`、`overview`、`variables`、`conditions`、`consistency` | 先由 `load_script()` 读取剧情 JSON，再分别做结构校验、可达性分析、资源引用收集、概览汇总、变量读写/类型冲突报告、条件恒真恒假与语义检查、脚本/Manifest 交叉检查；不允许每个命令重复解析节点格式。 |
-| `asset-pipeline` | `ResourceBundle` / 本地图片 | `describe`、`specs`、`probe`、`matting`、`pixelize` | 先由 `load_resources()` 读取 Manifest，再输出登记项、美术规格、本地素材探测或抠图后端报告；`pixelize` 为不依赖资源包的纯本地素材后处理（裁边、降采样、白底渐隐、锁定色板量化）。资源路径、差分、UI、音频和蒙版字段共用同一注册表与素材规则。 |
+| `asset-pipeline` | `ResourceBundle` / 本地图片 | `describe`、`specs`、`probe`、`matting`、`pixelize`、`visual-check` | 先由 `load_resources()` 读取 Manifest，再输出登记项、美术规格、本地素材探测或抠图后端报告；`pixelize` 为不依赖资源包的纯本地素材后处理（裁边、降采样、白底渐隐、锁定色板量化）；`visual-check` 把 visual 层离线度量（孤立像素占比、调色板色数预算）接到本地图片 QA。资源路径、差分、UI、音频和蒙版字段共用同一注册表与素材规则。 |
 | `rig-pipeline` | `CharacterRig` | `rig`、`rig.validate` | 加载绑定工程后复用部件、网格、面部参数和动作片段；运行时经 `SkeletonEvaluator` 求值层级姿态、`MotionPlayer` 驱动动作时钟；校验规则只作用于同一套 Rig 数据。 |
 | `render-pipeline` | `RenderScene` / 后端配置 | `backends`、`render.build_scene`、`render.create_loop` | 引擎状态先经 `SceneAdapter` 排版成统一场景，再交给可替换后端；后端适配表只描述能力、风险和依赖，不复制剧情规则。 |
 | `adapter-pipeline` | `SourceDocument` / `AdaptResult` | `adapter.parse_text`、`adapter.parse_file`、`adapter.adapt`、`adapter.export_script` | 小说解析、大纲、改编和导出共享章节/角色/场景/素材需求结构；后续接真实 LLM 时只替换改编规则，不改下游脚本格式。 |
@@ -213,6 +213,9 @@ galgame-toolkit generate "像素小镇夜景" --out examples/assets/backgrounds 
 
 # 纯本地像素化后处理：裁底边、降采样到 64px、白底渐隐、按重复传入的 --palette 锁定色板量化；不传 --palette 则不量化
 galgame-toolkit pixelize path/to/portrait.png path/to/out.png --size 64 --white-bg --keep-aspect --palette "#1E241E" --palette "#3E5A3A" --palette "#9A8B6A"
+
+# 离线视觉 QA：对本地图片跑孤立像素占比与调色板色数预算检查；通过 exit 0，未通过 exit 1
+galgame-toolkit visual-check path/to/portrait.png --budget 256
 ```
 
 ### 调用契约（供编排模型遵循）
@@ -995,12 +998,15 @@ print(report.ok, report.missing_images, report.missing_audio)
 - **六族要素**：`PlaneSpec`（深度平面/视差/雾占比/细节层级）、`ShapeSpec`（轮廓/边缘/重复配方）、`FormSpec`（形体/法线/深度偏移/u-v）、`MaterialSpec`（斜坡/重复单元/光照响应/投影）、`LightSpec`（主光/补光/灯体/投影/雾/反射/光泽/透光/辉光）、`MotionSpec`（部件/算子/驱动/周期/振幅/循环长度），汇总为 `FrameSpec`，可 `to_dict / from_dict` 往返；角色表用 `views / cells / parts / loops` 口径。
 - **QA 通道注册表**：`QA_VIEWS` 登记 final/prelut/albedo/normal/depth/emissive/light/occluder/material/shadow/occlusion/fog/bloom 共 13 通道，各标注要素族与检查项；`FAMILY_VIEWS` 给出族→通道归属。
 - **离线度量**：`isolated_pixel_share`（孤立像素占比，上限 1%）、`unique_color_count`（色数，调色板上限 256）、`palette_within_budget`；`frames_reproducible` 校验同 seed/同 t 采样字节一致。`check_isolated_pixels` / `check_palette_budget` 把度量结果对照阈值直接给出 `CheckResult`（度量 → 阈值 → 结论）。阈值常量集中在 `galgame_toolkit.visual.checks`，工程层可按题材覆盖。
+- **业务链路接入**：高层入口 `toolbox.assess_image_quality(image_path, palette_budget=...)` 把上述离线度量接到本地图片 QA，对应 CLI `visual-check`；normal/depth/light 等多 pass 通道仍需渲染后端产出，本层只做离线口径与已有位图度量。
 
 ```python
 from galgame_toolkit.visual import FrameSpec, PlaneSpec, QA_VIEWS, check_isolated_pixels
+from galgame_toolkit.toolbox import assess_image_quality
 
 spec = FrameSpec(deliverable="still", planes=[PlaneSpec("sky", "夜空", depth_band=0.05)])
 report = check_isolated_pixels(image)
+qa = assess_image_quality("portrait.png")
 ```
 
 ### 角色 kit 口径校验（`rig/kit.py`）

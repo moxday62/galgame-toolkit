@@ -104,9 +104,11 @@ def pixelize_array(
         flat = rgb.reshape(-1, 3)
         dist = ((flat[:, None, :] - palette_arr[None, :, :]) ** 2).sum(axis=2)
         idx = dist.argmin(axis=1)
-        rgb = palette_arr[idx].reshape(rgb.shape).astype(np.uint8)
+        rgb = palette_arr[idx].reshape(rgb.shape)
 
-    out = np.dstack([rgb, np.clip(alpha, 0, 255).astype(np.uint8)])
+    rgb = rgb.astype(np.uint8)
+    alpha = np.clip(alpha, 0, 255).astype(np.uint8)
+    out = np.dstack([rgb, alpha])
     return out, target
 
 
