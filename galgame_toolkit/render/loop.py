@@ -14,6 +14,7 @@ from .backend_registry import CharacterBackendRegistry
 from .character_backend import Rig2DBackend
 from .renderer import NullRenderer, Renderer
 from .scene import RenderScene
+from ..ui.event_mapper import map_raw_event
 
 
 class RenderLoop:
@@ -60,6 +61,14 @@ class RenderLoop:
 
         self.engine.handle_input(event)
         return self.render_current()
+
+    def process_raw_event(self, raw: Any) -> RenderScene | None:
+        """把后端原始事件归一化后分发；识别不了的事件忽略，返回 None。"""
+
+        event = map_raw_event(raw)
+        if event is None:
+            return None
+        return self.process_event(event)
 
     def _synchronize_backends(self, scene: RenderScene) -> None:
         delta = self._frame_delta()

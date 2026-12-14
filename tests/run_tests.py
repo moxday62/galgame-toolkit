@@ -5,6 +5,7 @@ import json
 import sys
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -138,6 +139,7 @@ from galgame_toolkit.rig import (
     split_ahoge_pinched,
     split_headdress_ears,
 )
+from galgame_toolkit.ui import map_raw_event
 from galgame_toolkit.ui.input_event import InputEvent
 from galgame_toolkit.visual import (
     QA_VIEWS,
@@ -885,6 +887,31 @@ def test_dialogue_box_carries_speaker_and_text() -> None:
     bare = GalGameEngine(build_script())
     bare_box = SceneAdapter().build_scene(bare).dialogue_box
     assert_true(bare_box.speaker == "" and bare_box.text == "", "未进入节点时台词应为空")
+
+
+def test_raw_event_mapper_normalizes_mouse_and_key() -> None:
+    left = map_raw_event({"type": "mouse", "button": 1, "x": 100, "y": 200})
+    assert_true(left is not None and left.is_mouse_left, "鼠标左键应归一化为左键点击")
+    assert_true(left.x == 100 and left.y == 200, "坐标应保留")
+
+    right = map_raw_event({"type": "mouse", "button": 3, "pos": [120, 240]})
+    assert_true(right is not None and right.is_mouse_right, "鼠标右键应归一化为右键点击")
+    assert_true(right.x == 120 and right.y == 240, "pos 元组应拆成坐标")
+
+    confirm = map_raw_event({"type": "key", "key": "Enter"})
+    assert_true(confirm is not None and confirm.is_confirm_key, "回车应识别为确认键")
+
+    up = map_raw_event({"kind": "key_press", "key": "Up"})
+    assert_true(up is not None and up.is_nav_up, "上移键应识别为导航上")
+
+    num = map_raw_event({"type": "key", "key": "2"})
+    assert_true(num is not None and num.number_index == 1, "数字键 2 应映射为索引 1")
+
+    escape = map_raw_event(SimpleNamespace(type="KEYDOWN", key="escape"))
+    assert_true(escape is not None and escape.is_rollback_key, "Esc 应识别为回退键")
+
+    assert_true(map_raw_event({"type": "quit"}) is None, "未知事件类型应返回 None")
+    assert_true(map_raw_event(None) is None, "空事件应返回 None")
 
 
 def test_input_event_dispatches_choice_and_advance() -> None:
@@ -3625,6 +3652,7 @@ def main() -> None:
         test_dialogue_box_scene_maps_settings_assets,
         test_text_layout_wraps_by_chars_and_computes_height,
         test_dialogue_box_carries_speaker_and_text,
+        test_raw_event_mapper_normalizes_mouse_and_key,
         test_input_event_dispatches_choice_and_advance,
         test_render_loop_processes_event,
         test_keyboard_navigates_choices_and_confirms,

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "galgame-toolkit"
-version = "0.15.2"
+version = "0.15.3"
 description = "面向 AI 剧情生成与视觉小说开发的 Python 工具库"
 readme = "README.md"
 requires-python = ">=3.10"

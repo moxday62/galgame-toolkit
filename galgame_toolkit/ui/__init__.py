@@ -2,6 +2,7 @@
 
 from .choice import ChoiceMenu
 from .choice_layout import ChoiceButton, ChoiceLayout
+from .event_mapper import map_raw_event
 from .input_event import InputEvent
 from .menu import MainMenu
 from .settings import SettingsState
@@ -13,4 +14,5 @@ __all__ = [
     "InputEvent",
     "MainMenu",
     "SettingsState",
+    "map_raw_event",
 ]
