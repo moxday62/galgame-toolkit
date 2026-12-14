@@ -104,7 +104,9 @@ from galgame_toolkit.render import (
     backend_selection_summary,
     create_minimal_png,
     get_backend_profile,
+    layout_dialogue,
     list_backend_profiles,
+    wrap_text,
 )
 from galgame_toolkit.rig import (
     LOOP_MOTIONS,
@@ -841,6 +843,48 @@ def test_dialogue_box_scene_maps_settings_assets() -> None:
 
     exported = scene.to_dict()
     assert_true("dialogue_box" in exported, "场景导出应包含对话框层")
+
+
+def test_text_layout_wraps_by_chars_and_computes_height() -> None:
+    assert_true(wrap_text(None, 10) == [], "空文本不应产生行")
+    assert_true(wrap_text("", 10) == [], "空串不应产生行")
+
+    lines = wrap_text("一二三四五六七八九十十一十二", 6)
+    assert_true(lines == ["一二三四五六", "七八九十十一", "十二"], "应按字符数折行")
+
+    multi = wrap_text("第一行内容\n第二行更长一点", 5)
+    assert_true(multi[0] == "第一行内容", "显式换行应断行")
+
+    one = wrap_text("不限制长度", 0)
+    assert_true(one == ["不限制长度"], "max_chars<=0 不应折行")
+
+    layout = layout_dialogue("一二三四五六七八", 20, line_height=28, max_chars=4)
+    assert_true(layout.line_count == 2, "应折为两行")
+    assert_true(layout.line_height == 28, "应采用指定行高")
+    assert_true(layout.total_height == 56, "总高度应为行数乘行高")
+
+    default = layout_dialogue("测试", 20)
+    assert_true(default.line_height == round(20 * 1.4), "缺省行高应为字号乘 1.4")
+    empty = layout_dialogue("", 20)
+    assert_true(empty.total_height == 0, "空文本总高度应为 0")
+
+
+def test_dialogue_box_carries_speaker_and_text() -> None:
+    engine = GalGameEngine(build_script())
+    engine.start("warm")
+    scene = SceneAdapter().build_scene(engine)
+    box = scene.dialogue_box
+    assert_true(box.speaker == "露娜", "场景应带出当前说话人")
+    assert_true(box.text == "你真开朗。", "场景应带出当前台词")
+
+    exported = box.to_dict()
+    assert_true(exported["speaker"] == "露娜", "导出应含说话人")
+    assert_true(exported["text"] == "你真开朗。", "导出应含台词")
+    assert_true(exported["font_size"] == 24, "默认字号应为 24")
+
+    bare = GalGameEngine(build_script())
+    bare_box = SceneAdapter().build_scene(bare).dialogue_box
+    assert_true(bare_box.speaker == "" and bare_box.text == "", "未进入节点时台词应为空")
 
 
 def test_input_event_dispatches_choice_and_advance() -> None:
@@ -3579,6 +3623,8 @@ def main() -> None:
         test_placeholder_story_adapter_keeps_interface,
         test_render_loop_collects_scene_without_window,
         test_dialogue_box_scene_maps_settings_assets,
+        test_text_layout_wraps_by_chars_and_computes_height,
+        test_dialogue_box_carries_speaker_and_text,
         test_input_event_dispatches_choice_and_advance,
         test_render_loop_processes_event,
         test_keyboard_navigates_choices_and_confirms,

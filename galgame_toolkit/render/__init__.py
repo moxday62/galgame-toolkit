@@ -10,6 +10,7 @@ from .loop import RenderLoop
 from .pygame_renderer import PygameRenderer
 from .renderer import NullRenderer, Renderer
 from .scene import RenderBackground, RenderCG, RenderCamera, RenderCharacter, RenderDialogueBox, RenderScene
+from .text_layout import DialogueLayout, layout_dialogue, wrap_text
 
 __all__ = [
     "Renderer",
@@ -36,4 +37,7 @@ __all__ = [
     "backend_selection_summary",
     "create_minimal_png",
     "RenderLoop",
+    "DialogueLayout",
+    "layout_dialogue",
+    "wrap_text",
 ]

@@ -92,6 +92,16 @@ class SceneAdapter:
         choice_button_path = getattr(settings, "choice_button_path", None) if settings else None
         overlay_color = getattr(settings, "dialogue_overlay_color", None) if settings else None
         position = getattr(settings, "dialogue_position", "bottom") if settings else "bottom"
+        font_size = getattr(settings, "dialogue_font_size", 24) or 24
+        line_height = getattr(settings, "dialogue_line_height", None)
+
+        speaker = ""
+        text = ""
+        if engine.current_node is not None:
+            frame = engine._current_frame()
+            speaker = frame.speaker or ""
+            text = frame.text or ""
+
         return RenderDialogueBox(
             background_path=box_path,
             border_path=border_path,
@@ -100,6 +110,10 @@ class SceneAdapter:
             overlay_color=overlay_color,
             position=position,
             visible=True,
+            speaker=speaker,
+            text=text,
+            font_size=font_size,
+            line_height=line_height,
         )
 
     @staticmethod

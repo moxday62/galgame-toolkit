@@ -69,6 +69,10 @@ class RenderDialogueBox:
     position: str = "bottom"
     transparency: int = 100
     visible: bool = True
+    speaker: str = ""
+    text: str = ""
+    font_size: int = 24
+    line_height: int | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -81,6 +85,10 @@ class RenderDialogueBox:
             "position": self.position,
             "transparency": self.transparency,
             "visible": self.visible,
+            "speaker": self.speaker,
+            "text": self.text,
+            "font_size": self.font_size,
+            "line_height": self.line_height,
             "extra": self.extra,
         }
 

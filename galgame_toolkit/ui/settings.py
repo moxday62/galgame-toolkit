@@ -20,6 +20,8 @@ class SettingsState:
     choice_button_path: str | None = None
     dialogue_overlay_color: str | None = None
     dialogue_position: str = "bottom"
+    dialogue_font_size: int = 24
+    dialogue_line_height: int | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -38,6 +40,8 @@ class SettingsState:
             "choice_button_path": self.choice_button_path,
             "dialogue_overlay_color": self.dialogue_overlay_color,
             "dialogue_position": self.dialogue_position,
+            "dialogue_font_size": self.dialogue_font_size,
+            "dialogue_line_height": self.dialogue_line_height,
             "extra": dict(self.extra),
         }
 

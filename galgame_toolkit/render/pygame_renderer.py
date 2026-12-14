@@ -13,6 +13,7 @@ from typing import Any
 from .image_cache import ImageCache
 from .renderer import Renderer
 from .scene import RenderCharacter, RenderDialogueBox, RenderScene
+from .text_layout import layout_dialogue
 from ..rig import PartPose
 
 
@@ -25,7 +26,7 @@ class PygameRenderer(Renderer):
         self.title = title
         self._pygame: Any | None = None
         self._screen: Any | None = None
-        self._font: Any | None = None
+        self._fonts: dict[int, Any] = {}
         self._initialized = False
         self.images = ImageCache()
 
@@ -35,7 +36,7 @@ class PygameRenderer(Renderer):
         pygame.init()
         self._screen = pygame.display.set_mode((self.width, self.height))
         pygame.display.set_caption(self.title)
-        self._font = pygame.font.SysFont(None, 24)
+        self._fonts = {}
         self._initialized = True
 
     def render(self, scene: RenderScene) -> None:
@@ -58,7 +59,7 @@ class PygameRenderer(Renderer):
         if self._pygame is not None:
             self._pygame.quit()
         self._screen = None
-        self._font = None
+        self._fonts = {}
         self._initialized = False
         self.images.clear()
 
@@ -180,6 +181,8 @@ class PygameRenderer(Renderer):
             name_rect = pygame.Rect(box_rect.x + 24, box_rect.y - 36, 220, 44)
             self._blit_image(pygame, screen, box.name_box_path, name_rect.topleft, name_rect.size, "名字框")
 
+        self._render_speaker(pygame, screen, box, box_rect)
+        self._render_dialogue_text(pygame, screen, box, box_rect)
         self._render_choices(pygame, screen, scene.choices, box_rect, box.choice_button_path)
 
     def _render_choices(
@@ -208,11 +211,49 @@ class PygameRenderer(Renderer):
                 self._blit_image(pygame, screen, button_path, rect.topleft, rect.size, "选项按钮")
             self._render_choice_text(pygame, screen, str(choice.get("text") or ""), rect, selected)
 
+    def _font_for(self, size: int) -> Any | None:
+        pygame = self._pygame
+        if pygame is None:
+            return None
+        size = max(8, int(size))
+        if size not in self._fonts:
+            self._fonts[size] = pygame.font.SysFont(None, size)
+        return self._fonts[size]
+
+    def _render_speaker(self, pygame: Any, screen: Any, box: RenderDialogueBox, box_rect: Any) -> None:
+        if not box.speaker:
+            return
+        font = self._font_for(box.font_size)
+        if font is None:
+            return
+        name_rect = pygame.Rect(box_rect.x + 24, box_rect.y - 36, 220, 44)
+        label = font.render(box.speaker, True, (30, 24, 36))
+        screen.blit(label, (name_rect.x + 12, name_rect.y + (name_rect.height - label.get_height()) // 2))
+
+    def _render_dialogue_text(self, pygame: Any, screen: Any, box: RenderDialogueBox, box_rect: Any) -> None:
+        font = self._font_for(box.font_size)
+        if font is None:
+            return
+        margin = 24
+        inner_w = box_rect.width - margin * 2
+        max_chars = max(8, round(inner_w / (box.font_size * 0.55)))
+        layout = layout_dialogue(box.text, box.font_size, box.line_height, max_chars)
+        if not layout.lines:
+            return
+        x = box_rect.x + margin
+        y = box_rect.y + 18
+        color = (235, 238, 242)
+        for line in layout.lines:
+            label = font.render(line, True, color)
+            screen.blit(label, (x, y))
+            y += layout.line_height
+
     def _render_choice_text(self, pygame: Any, screen: Any, text: str, rect: Any, selected: bool) -> None:
-        if self._font is None:
+        font = self._font_for(24)
+        if font is None:
             return
         color = (30, 24, 36) if selected else (235, 238, 242)
-        label = self._font.render(text, True, color)
+        label = font.render(text, True, color)
         screen.blit(label, (rect.x + 16, rect.y + (rect.height - label.get_height()) // 2))
 
     # ---------- 公共工具 ----------
