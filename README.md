@@ -1,6 +1,6 @@
 # Galgame Python 工具库
 
-一个面向 AI 剧情生成与视觉小说开发的 Python 函数库，覆盖剧情节点、分支选项、变量好感度、条件标签、存档回滚、对话回顾、资源注册、演出指令、设置项、插件扩展、基础输入交互和素材探测。当前版本：`0.15.13`。
+一个面向 AI 剧情生成与视觉小说开发的 Python 函数库，覆盖剧情节点、分支选项、变量好感度、条件标签、存档回滚、对话回顾、资源注册、演出指令、设置项、插件扩展、基础输入交互和素材探测。当前版本：`0.15.14`。
 
 > ## ⚠️ 实验原型 · 未经过严谨测试（请先阅读）
 >
@@ -181,11 +181,11 @@ errors = validate_comfy_workflow(workflow)
 | 后端 key | 来源 | 状态 |
 | --- | --- | --- |
 | `null` | 占位后端，不采样、不产图，只返回请求规格与失败标记 | 已接入 |
-| `comfyui` | 本机 ComfyUI HTTP 工作流。文生图：CheckpointLoaderSimple → CLIPTextEncode（正/负）→ EmptyLatentImage → KSampler → VAEDecode → SaveImage；图生图：LoadImage → VAEEncode（或 VAEEncodeForInpaint）→ KSampler（denoise=重绘强度）→ VAEDecode → SaveImage。可选接入 LoraLoader、独立 VAELoader、IPAdapter 串联（IPAdapterModelLoader + CLIPVisionLoader + IPAdapterAdvanced）、LoadControlNetModel + ControlNetApplyAdvanced、Hires 二段细化（LatentUpscaleBy + 二段 KSampler）、UpscaleModelLoader + ImageUpscaleWithModel | 工作流构造/校验/提交/轮询/下载已接入；参考图/控制图/蒙版先上传到 input 目录再引用文件名；真实采样按本机模型适配；IPAdapter 需装 IPAdapter_plus 节点包并放好 ipadapter 与 clip_vision 权重 |
+| `comfyui` | 本机 ComfyUI HTTP 工作流。文生图：CheckpointLoaderSimple → CLIPTextEncode（正/负）→ EmptyLatentImage → KSampler → VAEDecode → SaveImage；图生图：LoadImage → VAEEncode（或 VAEEncodeForInpaint）→ KSampler（denoise=重绘强度）→ VAEDecode → SaveImage。可选接入 LoraLoader、独立 VAELoader、IPAdapter 串联（IPAdapterModelLoader + CLIPVisionLoader + IPAdapterAdvanced）、LoadControlNetModel + ControlNetApplyAdvanced、Hires 二段细化（LatentUpscaleBy + 二段 KSampler）、UpscaleModelLoader + ImageUpscaleWithModel、AnimateDiff 运动模块（ADE_AnimateDiffLoaderGen1，帧数=frame_count） | 工作流构造/校验/提交/轮询/下载已接入；参考图/控制图/蒙版先上传到 input 目录再引用文件名；真实采样按本机模型适配；IPAdapter 需装 IPAdapter_plus 节点包并放好 ipadapter 与 clip_vision 权重；AnimateDiff 需装 AnimateDiff-Evolved 节点包并放好运动模块权重，帧数 ≥16 |
 | `nano_banana` | 在线图像生成后端（Nano Banana / Gemini Flash Image）：按提示词出立绘、差分、背景、CG 等位图；可携带本地参考图做多模态图生图/角色一致性，HTTP 接口可换端点/模型；LoRA/ControlNet/Inpaint/Upscale 节点链不透传到在线后端 | 接口、凭证读取与诚实降级已落地；未在内网实测真实采样，参考图字段以官方文档为准 |
 | `procedural` | 程序化 / Web 后端**契约占位**：经适配器对接外部程序化引擎（像素游戏/动画/角色表类）后，才按帧规格与通道视图渲染；当前未接入可运行引擎，不产出图片。实时光照、多 pass 通道、分层视差等由引擎侧完成。工具库不内置 WebGL2 引擎，引擎进程/浏览器细节封闭在适配器内 | 后端契约、`ping` 探测与分级降级占位已落地；跨进程引擎对接为后续集成项，未接入时返回失败与明确原因，不伪装出图 |
 
-`GenerateRequest` 字段：`prompt`、`negative_prompt`、`seed`（None 由后端自取）、`width/height`、`steps`、`cfg`、`sampler`、`scheduler`、`checkpoint`、`lora`（LoRA 名）、`lora_strength_model`/`lora_strength_clip`（LoRA 双强度）、`vae_name`（可选独立 VAE 覆盖，缺省取 checkpoint 自带 VAE）、`controlnet_name`/`controlnet_image`/`controlnet_strength`/`controlnet_mode`（ControlNet 模型、控制参考图、强度、模式）、`ipadapter_refs`（IPAdapter 视觉参考列表，每项 `role`=char/outfit/style、`path`、`weight`、`weight_type`、`end_at`）、`ipadapter_model`/`clip_vision`（IPAdapter 与 CLIP Vision 权重名）、`mask_image`/`inpaint_grow_mask`（Inpaint 蒙版与膨胀像素）、`hires_enabled`/`hires_steps`/`hires_denoise`/`hires_scale_by`/`hires_method`（Hires 二段细化开关与参数）、`upscale_model`/`upscale_scale`（放大模型与倍数）、`reference_images`（本地参考图路径列表，走 img2img 重绘通道，与 IPAdapter 视觉通道独立）、`image_strength`（denoise 重绘强度 0~1，越大越偏离参考图）、`meta`。后端不可用、缺节点、模型不可用、超时或下载失败时，`GenerateResult.success=False` 并给出明确 `warnings`，不伪装成已出图。参考图路径本地不存在时，ComfyUI 后端降级为文生图并告警；Nano Banana 后端忽略缺失参考图并在警告中列出。可选节点所需模型未在本机对应目录时，服务端会报缺模型错误，由调用方补模型，工具库不随包携带权重。`GenerateRequest.validate()` 校验提示词非空、宽高/步数/放大倍数为正、重绘/控制强度在 0~1、LoRA 强度与蒙版膨胀非负、ControlNet 模式属于 balanced/prompt/negative；成对依赖需同时提供：ControlNet 模型名与控制参考图、IPAdapter 参考与模型/CLIP Vision 权重、Inpaint 蒙版与底图参考图，单边配置即报错；非法请求在各后端入口即拦截，返回 `success=False` 与校验错误，不提交到服务端。
+`GenerateRequest` 字段：`prompt`、`negative_prompt`、`seed`（None 由后端自取）、`width/height`、`steps`、`cfg`、`sampler`、`scheduler`、`checkpoint`、`lora`（LoRA 名）、`lora_strength_model`/`lora_strength_clip`（LoRA 双强度）、`vae_name`（可选独立 VAE 覆盖，缺省取 checkpoint 自带 VAE）、`controlnet_name`/`controlnet_image`/`controlnet_strength`/`controlnet_mode`（ControlNet 模型、控制参考图、强度、模式）、`ipadapter_refs`（IPAdapter 视觉参考列表，每项 `role`=char/outfit/style、`path`、`weight`、`weight_type`、`end_at`）、`ipadapter_model`/`clip_vision`（IPAdapter 与 CLIP Vision 权重名）、`mask_image`/`inpaint_grow_mask`（Inpaint 蒙版与膨胀像素）、`hires_enabled`/`hires_steps`/`hires_denoise`/`hires_scale_by`/`hires_method`（Hires 二段细化开关与参数）、`upscale_model`/`upscale_scale`（放大模型与倍数）、`animatediff_model`（AnimateDiff 运动模块名，空=静态图）、`frame_count`（动画帧数，启用运动模块须 ≥16）、`motion_lora`（可选运动 LoRA 名，缺省节点 autoselect）、`reference_images`（本地参考图路径列表，走 img2img 重绘通道，与 IPAdapter 视觉通道独立）、`image_strength`（denoise 重绘强度 0~1，越大越偏离参考图）、`meta`。后端不可用、缺节点、模型不可用、超时或下载失败时，`GenerateResult.success=False` 并给出明确 `warnings`，不伪装成已出图。参考图路径本地不存在时，ComfyUI 后端降级为文生图并告警；Nano Banana 后端忽略缺失参考图并在警告中列出。可选节点所需模型未在本机对应目录时，服务端会报缺模型错误，由调用方补模型，工具库不随包携带权重。`GenerateRequest.validate()` 校验提示词非空、宽高/步数/放大倍数为正、重绘/控制强度在 0~1、LoRA 强度与蒙版膨胀非负、ControlNet 模式属于 balanced/prompt/negative；成对依赖需同时提供：ControlNet 模型名与控制参考图、IPAdapter 参考与模型/CLIP Vision 权重、Inpaint 蒙版与底图参考图，单边配置即报错；非法请求在各后端入口即拦截，返回 `success=False` 与校验错误，不提交到服务端。
 
 ### CLI
 
@@ -287,6 +287,7 @@ remote = generate_artwork(
 - Hires 二段细化：一段全噪采样 → `LatentUpscaleBy` 潜空间放大 → 二段低 denoise 重采样；`hires_steps`/`hires_denoise`/`hires_scale_by`/`hires_method` 控制二段参数。二段会重画构图，追求稳定的立绘可一步出图 + 纯超分，不开启 Hires。
 - Inpaint 用 `VAEEncodeForInpaint` 接蒙版（白色为待重绘区），`inpaint_grow_mask` 控制蒙版向外膨胀像素；蒙版需为本地 PNG 路径。
 - 放大模型名取 `models/upscale_models` 下已存在文件，经 `UpscaleModelLoader` + `ImageUpscaleWithModel` 按 `upscale_scale` 倍数放大解码结果。
+- AnimateDiff 运动模块名取 `models/animatediff_models` 下已存在文件，经 `ADE_AnimateDiffLoaderGen1` 串联在模型进采样器前；`frame_count` 作为文生图空潜空间 batch_size，启用时须 ≥16，beta 调度缺省 `autoselect`；图生图由单帧参考图经运动模块扩展为帧序列。需装 AnimateDiff-Evolved 节点包。
 - 上述可选节点所需模型缺失时，服务端会报缺模型错误；工具库不随包携带任何 checkpoint/LoRA/ControlNet/IPAdapter/放大权重。
 - 生成结果的角色服装、表情与授权由使用者自行核对；自动途径产出的立绘/背景/CG 默认需要人工复查。
 
@@ -1079,7 +1080,7 @@ assert report.passed
 - Live2D、骨骼动画、粒子、滤镜；
 - Web Canvas、Godot、Unity 桥接；
 - MCP Server 暴露与外部 AI 客户端工具协议；
-- 文生图、图生图（参考图角色一致性）、LoRA（LoraLoader）、独立 VAE（VAELoader）、IPAdapter 视觉参考串联、ControlNet（控制模型 + 控制参考图）、Inpaint（蒙版局部重绘）、Hires 二段细化（LatentUpscaleBy + 二段 KSampler）、放大（UpscaleModelLoader + ImageUpscaleWithModel）节点链已在 ComfyUI 后端构造层落地；这些节点真实采样仍需本机 ComfyUI 在线且对应模型/节点包已就位。尚未接入：ADetailer 面部修复、Tile/BSRGAN 等专用放大子类、Regional Prompter 分区提示；FLUX（UNETLoader/DualCLIPLoader/FluxGuidance）、AnimateDiff 帧动画、diffusers 目录格式（DiffusersLoader）等专用链路尚未在构造层封装；在线 `nano_banana` 后端不透传上述节点参数，接口、凭证读取与降级已落地但未在内网实测真实采样，参考图字段以官方文档为准。
+- 文生图、图生图（参考图角色一致性）、LoRA（LoraLoader）、独立 VAE（VAELoader）、IPAdapter 视觉参考串联、ControlNet（控制模型 + 控制参考图）、Inpaint（蒙版局部重绘）、Hires 二段细化（LatentUpscaleBy + 二段 KSampler）、放大（UpscaleModelLoader + ImageUpscaleWithModel）、AnimateDiff 帧动画（ADE_AnimateDiffLoaderGen1，frame_count≥16）节点链已在 ComfyUI 后端构造层落地；这些节点真实采样仍需本机 ComfyUI 在线且对应模型/节点包已就位。尚未接入：ADetailer 面部修复、Tile/BSRGAN 等专用放大子类、Regional Prompter 分区提示；FLUX（UNETLoader/DualCLIPLoader/FluxGuidance）、diffusers 目录格式（DiffusersLoader）等专用链路尚未在构造层封装；在线 `nano_banana` 后端不透传上述节点参数，接口、凭证读取与降级已落地但未在内网实测真实采样，参考图字段以官方文档为准。
 
 ## 测试素材与许可边界
 

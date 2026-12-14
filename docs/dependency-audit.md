@@ -45,6 +45,21 @@
 1. ~~可选：抽象渲染/场景接口，便于接入 Web/Godot/Unity 后端~~（0.15.13 已落地为 `SceneSource` / `SceneBuilder` 协议；真实跨引擎后端接入仍属后续专项）。
 2. 复核 `assets/` 与 `rig/` 之间的兄弟层引用：probe 已方法内惰性加载，rig 包级已惰性导出，方向合规（L1 平级纯解析），无需下沉。
 
+## 本轮落地结果（0.15.14）
+
+**改动**
+- 依据本机 AnimateDiff-Evolved 便携版两条实测工作流（文生动画 / 图生动画），在 `GenerateRequest` 增加 `animatediff_model`（运动模块名，空=静态图）、`frame_count`（帧数，启用运动模块须 ≥16）、`motion_lora`（预留运动 LoRA，缺省节点 autoselect）；`validate()` 补帧数下限校验，`to_dict` 序列化三字段。
+- `comfy_probe.py` 的 txt2img / img2img 构造在 IPAdapter 之后串联 `ADE_AnimateDiffLoaderGen1`（inputs：model 引用、`model_name`、`beta_schedule=autoselect`）；文生图空潜空间 `batch_size=frame_count`；能力探测新增 `animatediff_node`（object_info 是否含该节点）。
+- `comfy_generator.py` 在缺 AnimateDiff 节点时告警，结果 meta 回传运动模块与帧数。
+
+**自测**
+- 全量回归 **187 项通过、0 失败、0 跳过**；`compileall` 干净；分层扫描无新增 L1/L0→L2 反向边。
+- 新增用例：文生/图生动链路节点与采样器引用、空潜空间帧数、静态图 batch_size=1；运动模块帧数不足校验。
+
+**自评**
+- 已达成：动画帧链在构造层闭环，节点口径对齐本机真实 AnimateDiff-Evolved 工作流；未装节点或缺模型时由服务端报错并在 warning 透出，不伪装出图。
+- 未达成（环境/口径断口）：ADetailer、Regional Prompter、FLUX 专用加载器、diffusers 目录加载在本机无节点包或无实测工作流样例，本轮未硬写；Tile/BSRGAN 属通用 ControlNet / 放大模型名约定，走既有通道。
+
 ## 本轮落地结果（0.15.13）
 
 **改动**

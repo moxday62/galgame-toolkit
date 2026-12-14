@@ -16,7 +16,9 @@ VALID_CONTROLNET_MODES = {"balanced", "prompt", "negative"}
 # 严格限制在 0~1 的强度/重绘系数。
 _CLAMPED_01_FIELDS = ("image_strength", "controlnet_strength", "hires_denoise")
 # 必须为正数的比例/尺寸/步数字段。
-_POSITIVE_FIELDS = ("width", "height", "steps", "upscale_scale", "hires_scale_by")
+_POSITIVE_FIELDS = ("width", "height", "steps", "upscale_scale", "hires_scale_by", "frame_count")
+# AnimateDiff 运动模块要求的最少帧数（低于该帧数无时序上下文，本机实测会出噪点/条纹）。
+MIN_ANIMATEDIFF_FRAMES = 16
 
 
 @dataclass(frozen=True)
@@ -74,6 +76,12 @@ class GenerateRequest:
     hires_denoise: float = 0.5
     hires_scale_by: float = 1.5
     hires_method: str = "nearest-exact"
+    # AnimateDiff 动画帧链：运动模块文件名（models/animatediff_models），空=静态图链路。
+    animatediff_model: str | None = None
+    # 动画帧数；启用运动模块时作为空潜空间 batch_size，须 ≥16。
+    frame_count: int = 1
+    # 可选运动 LoRA 文件名；缺省由节点 autoselect，当前链路不单独挂接。
+    motion_lora: str | None = None
     meta: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -110,6 +118,9 @@ class GenerateRequest:
             "hires_denoise": self.hires_denoise,
             "hires_scale_by": self.hires_scale_by,
             "hires_method": self.hires_method,
+            "animatediff_model": self.animatediff_model,
+            "frame_count": self.frame_count,
+            "motion_lora": self.motion_lora,
             "meta": dict(self.meta),
         }
 
@@ -126,6 +137,10 @@ class GenerateRequest:
 
         if self.hires_enabled and self.hires_steps < 1:
             errors.append("二段细化步数不能小于 1")
+        if self.animatediff_model and self.frame_count < MIN_ANIMATEDIFF_FRAMES:
+            errors.append(
+                f"AnimateDiff 帧数不能小于 {MIN_ANIMATEDIFF_FRAMES}（当前 {self.frame_count}）"
+            )
         if self.cfg < 0:
             errors.append("CFG 权重不能为负")
         if self.lora_strength_model < 0 or self.lora_strength_clip < 0:

@@ -3207,6 +3207,63 @@ def test_comfy_img2img_attaches_ipadapter_vae_hires() -> None:
     assert_true(dec["inputs"]["samples"] == ["31", 0], "图生图 VAEDecode 应接二段采样输出")
 
 
+def test_comfy_txt2img_attaches_animatediff() -> None:
+    from galgame_toolkit.assets import ComfyUIProbe
+
+    probe = ComfyUIProbe(timeout=1.0)
+
+    static = probe.build_txt2img_workflow({"prompt": "x", "seed": 1})
+    assert_true(_nodes_of_type(static, "ADE_AnimateDiffLoaderGen1") == [], "静态图不应挂运动模块")
+    static_latent = _nodes_of_type(static, "EmptyLatentImage")[0]
+    assert_true(static_latent["inputs"]["batch_size"] == 1, "静态图 batch_size 应为 1")
+
+    ad = probe.build_txt2img_workflow({
+        "prompt": "x", "seed": 1,
+        "animatediff_model": "v3_sd15_mm.ckpt", "frame_count": 16,
+    })
+    loaders = _nodes_of_type(ad, "ADE_AnimateDiffLoaderGen1")
+    assert_true(len(loaders) == 1, "启用 AnimateDiff 应接运动模块加载器")
+    loader = loaders[0]
+    assert_true(loader["inputs"]["model_name"] == "v3_sd15_mm.ckpt", "运动模块文件名透传")
+    assert_true(loader["inputs"]["beta_schedule"] == "autoselect", "beta 调度缺省 autoselect")
+    latent = _nodes_of_type(ad, "EmptyLatentImage")[0]
+    assert_true(latent["inputs"]["batch_size"] == 16, "动画帧数应作为空潜空间 batch_size")
+    sampler = _nodes_of_type(ad, "KSampler")[0]
+    assert_true(sampler["inputs"]["model"] == ["40", 0], "采样器应接运动模块输出")
+
+
+def test_comfy_img2img_attaches_animatediff() -> None:
+    from galgame_toolkit.assets import ComfyUIProbe
+
+    probe = ComfyUIProbe(timeout=1.0)
+    payload = {
+        "prompt": "x", "seed": 1, "image_strength": 0.6,
+        "animatediff_model": "mm_sdxl_v10_beta.ckpt", "frame_count": 16,
+    }
+    uploaded = {"filename": "ref.png", "subfolder": "", "type": "input"}
+    workflow = probe.build_img2img_workflow(payload, uploaded)
+    errors = probe.validate_img2img_workflow(workflow)
+    assert_true(errors == [], f"图生图动画工作流应齐全: {errors}")
+    loaders = _nodes_of_type(workflow, "ADE_AnimateDiffLoaderGen1")
+    assert_true(len(loaders) == 1, "图生图应接运动模块加载器")
+    sampler = _nodes_of_type(workflow, "KSampler")[0]
+    assert_true(sampler["inputs"]["model"] == ["40", 0], "采样器应接运动模块输出")
+
+
+def test_generate_request_validates_animatediff_frames() -> None:
+    from galgame_toolkit.assets import GenerateRequest
+
+    bad = GenerateRequest(prompt="立绘", animatediff_model="v3_sd15_mm.ckpt", frame_count=8)
+    joined = " | ".join(bad.validate())
+    assert_true("AnimateDiff 帧数" in joined, "运动模块帧数不足应报错")
+
+    good = GenerateRequest(prompt="立绘", animatediff_model="v3_sd15_mm.ckpt", frame_count=16)
+    assert_true(good.validate() == [], "16 帧运动模块请求应合法")
+
+    static = GenerateRequest(prompt="立绘", frame_count=4)
+    assert_true(static.validate() == [], "未挂运动模块时帧数不作动画校验")
+
+
 def test_generate_request_serializes_ipadapter_and_hires() -> None:
     from galgame_toolkit.assets import GenerateRequest
 
@@ -3972,6 +4029,9 @@ def main() -> None:
         test_comfy_workflow_uses_optional_vae,
         test_comfy_workflow_hires_second_sampling,
         test_comfy_img2img_attaches_ipadapter_vae_hires,
+        test_comfy_txt2img_attaches_animatediff,
+        test_comfy_img2img_attaches_animatediff,
+        test_generate_request_validates_animatediff_frames,
         test_generate_request_serializes_ipadapter_and_hires,
         test_pixelize_parameter_matrix,
         test_pixelize_missing_source_fails_plainly,

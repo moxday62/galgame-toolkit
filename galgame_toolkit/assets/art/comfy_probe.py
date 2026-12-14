@@ -23,6 +23,7 @@ REMOTE_REMOVAL_NODES = {
     "BriaRemoveImageBackground",
     "RecraftRemoveBackgroundNode",
 }
+ANIMATEDIFF_LOADER_NODE = "ADE_AnimateDiffLoaderGen1"
 
 
 @dataclass(frozen=True)
@@ -34,6 +35,7 @@ class ComfyUICapability:
     local_removal_models: list[str] = field(default_factory=list)
     local_removal_node: bool = False
     remote_removal_nodes: list[str] = field(default_factory=list)
+    animatediff_node: bool = False
     endpoint: str = "http://127.0.0.1:8188"
     warnings: list[str] = field(default_factory=list)
 
@@ -45,6 +47,7 @@ class ComfyUICapability:
             "local_removal_models": self.local_removal_models,
             "local_removal_node": self.local_removal_node,
             "remote_removal_nodes": self.remote_removal_nodes,
+            "animatediff_node": self.animatediff_node,
             "warnings": self.warnings,
         }
 
@@ -88,6 +91,7 @@ class ComfyUIProbe:
         local_models: list[str] = []
         local_node = False
         remote_nodes: list[str] = []
+        ad_node = False
 
         try:
             system = self._get_json("system_stats")
@@ -100,6 +104,7 @@ class ComfyUIProbe:
             nodes = set(object_info.keys())
             local_node = REMOVAL_LOADER_NODE in nodes and REMOVE_NODE in nodes
             remote_nodes = sorted(nodes & REMOTE_REMOVAL_NODES)
+            ad_node = ANIMATEDIFF_LOADER_NODE in nodes
             loader = object_info.get(REMOVAL_LOADER_NODE)
             if loader:
                 combo = loader.get("input", {}).get("required", {}).get("bg_removal_name")
@@ -118,6 +123,7 @@ class ComfyUIProbe:
             local_removal_models=local_models,
             local_removal_node=local_node,
             remote_removal_nodes=remote_nodes,
+            animatediff_node=ad_node,
             endpoint=self.base_url,
             warnings=warnings,
         )
@@ -306,6 +312,9 @@ class ComfyUIProbe:
         use_upscale = bool(request.get("upscale_model"))
         vae_name = request.get("vae_name") or ""
         use_hires = bool(request.get("hires_enabled"))
+        ad_model = request.get("animatediff_model") or ""
+        use_ad = bool(ad_model)
+        frame_count = max(1, int(request.get("frame_count", 1) or 1))
 
         clip_source = "8" if use_lora else "1"
 
@@ -327,7 +336,7 @@ class ComfyUIProbe:
                 "inputs": {
                     "width": int(request.get("width", 1024)),
                     "height": int(request.get("height", 1536)),
-                    "batch_size": 1,
+                    "batch_size": frame_count if use_ad else 1,
                 },
             },
         }
@@ -364,6 +373,17 @@ class ComfyUIProbe:
                 request.get("ipadapter_model"),
                 request.get("clip_vision"),
             )
+
+        if use_ad:
+            workflow["40"] = {
+                "class_type": "ADE_AnimateDiffLoaderGen1",
+                "inputs": {
+                    "model": model_ref,
+                    "model_name": ad_model,
+                    "beta_schedule": "autoselect",
+                },
+            }
+            model_ref = ["40", 0]
 
         positive_source = "2"
         negative_source = "3"
@@ -502,6 +522,8 @@ class ComfyUIProbe:
         use_inpaint = bool(uploaded_mask)
         vae_name = request.get("vae_name") or ""
         use_hires = bool(request.get("hires_enabled"))
+        ad_model = request.get("animatediff_model") or ""
+        use_ad = bool(ad_model)
 
         clip_source = "8" if use_lora else "1"
 
@@ -560,6 +582,17 @@ class ComfyUIProbe:
                 request.get("ipadapter_model"),
                 request.get("clip_vision"),
             )
+
+        if use_ad:
+            workflow["40"] = {
+                "class_type": "ADE_AnimateDiffLoaderGen1",
+                "inputs": {
+                    "model": model_ref,
+                    "model_name": ad_model,
+                    "beta_schedule": "autoselect",
+                },
+            }
+            model_ref = ["40", 0]
 
         if use_inpaint:
             workflow["14"] = {

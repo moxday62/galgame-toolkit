@@ -64,6 +64,8 @@ class ComfyUIGeneratorBackend(ImageGeneratorBackend):
 
         capability = self.probe.probe()
         warnings.extend(capability.warnings)
+        if request.animatediff_model and not capability.animatediff_node:
+            warnings.append("未检测到 AnimateDiff 节点（ADE_AnimateDiffLoaderGen1），运动模块可能不被服务端识别")
 
         payload = request.to_dict()
         payload["checkpoint"] = request.checkpoint or self.checkpoint
@@ -168,6 +170,8 @@ class ComfyUIGeneratorBackend(ImageGeneratorBackend):
                     "controlnet": request.controlnet_name,
                     "inpaint": request.mask_image is not None,
                     "upscale": request.upscale_model,
+                    "animatediff": request.animatediff_model,
+                    "frame_count": request.frame_count,
                     "output_files": {key: str(value) for key, value in saved.items()},
                 },
             )
