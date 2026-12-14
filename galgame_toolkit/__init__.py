@@ -29,7 +29,7 @@ from .toolbox import (
 )
 from .ui.settings import SettingsState
 
-__version__ = "0.15.0"
+__version__ = "0.15.1"
 
 __all__ = [
     "GameConfig",

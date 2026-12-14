@@ -6,6 +6,9 @@ from typing import Any
 from .state import GameState
 
 
+VALID_VAR_TYPES = {"int", "float", "string", "bool", "list"}
+
+
 @dataclass
 class VariableDefinition:
     key: str
@@ -36,12 +39,19 @@ class VariableDictionary:
         for key, definition in self.definitions.items():
             value = state.get_var(key)
             is_bool = isinstance(value, bool)
+            if definition.type not in VALID_VAR_TYPES:
+                errors.append(f"变量 {key} 类型未识别: {definition.type}")
+                continue
             if definition.type == "int" and (is_bool or not isinstance(value, int)):
                 errors.append(f"变量 {key} 应为整数")
-            if definition.type == "float" and (is_bool or not isinstance(value, (int, float))):
+            elif definition.type == "float" and (is_bool or not isinstance(value, (int, float))):
                 errors.append(f"变量 {key} 应为数值")
-            if definition.type == "string" and not isinstance(value, str):
+            elif definition.type == "string" and not isinstance(value, str):
                 errors.append(f"变量 {key} 应为字符串")
+            elif definition.type == "bool" and not is_bool:
+                errors.append(f"变量 {key} 应为布尔值")
+            elif definition.type == "list" and not isinstance(value, list):
+                errors.append(f"变量 {key} 应为列表")
             if definition.choices and value not in definition.choices:
                 errors.append(f"变量 {key} 取值不在允许列表: {value}")
         return errors

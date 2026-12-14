@@ -6,6 +6,16 @@ from dataclasses import dataclass, field
 from typing import Any
 
 VALID_MOUTHS = {"A", "I", "O", "U", "E", "neutral", "half_A", "closed"}
+VALID_BROWS = {
+    "neutral",
+    "happy",
+    "angry",
+    "sad",
+    "surprised",
+    "worried",
+    "raised",
+    "knit",
+}
 
 
 @dataclass
@@ -26,6 +36,8 @@ class FaceMotionState:
         errors: list[str] = []
         if self.mouth_shape not in VALID_MOUTHS:
             errors.append(f"未知嘴型: {self.mouth_shape}")
+        if self.brows not in VALID_BROWS:
+            errors.append(f"未知眉毛: {self.brows}")
         for label, value in [
             ("eye_open_left", self.eye_open_left),
             ("eye_open_right", self.eye_open_right),

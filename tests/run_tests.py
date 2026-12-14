@@ -590,6 +590,49 @@ def test_validator_negative_edges() -> None:
     assert_true(any("rank" in e for e in choice_errors), "choices 越界取值应被报告")
 
 
+def test_face_brows_and_audio_spec_enum_edges() -> None:
+    from galgame_toolkit.rig.face import FaceMotionState
+    from galgame_toolkit.assets import AudioArtSpec
+
+    bad_brows = FaceMotionState(brows="zzz")
+    assert_true(any("未知眉毛" in e for e in bad_brows.validate()), "未知眉毛标签应被报告")
+    assert_true(FaceMotionState().validate() == [], "默认眉毛不应报错")
+
+    bad_kind = AudioArtSpec(audio_id="a", name="A", kind="zzz")
+    assert_true(any("未知音频类型" in e for e in bad_kind.validate()), "未知音频类型应被报告")
+
+    bad_volume = AudioArtSpec(audio_id="b", name="B", kind="bgm", volume=1.5)
+    assert_true(any("0~1" in e for e in bad_volume.validate()), "越界音量应被报告")
+
+    bad_duration = AudioArtSpec(audio_id="c", name="C", kind="se", duration=-1.0)
+    assert_true(any("时长" in e for e in bad_duration.validate()), "负时长应被报告")
+
+    ok_audio = AudioArtSpec(audio_id="d", name="D", kind="voice", volume=0.8, duration=3.0)
+    assert_true(ok_audio.validate() == [], "合法音频规格不应报错")
+
+
+def test_variable_dict_recognized_types_and_unknown() -> None:
+    engine = GalGameEngine(build_script())
+    dictionary = VariableDictionary([
+        VariableDefinition(key="flag", type="bool", default=True),
+        VariableDefinition(key="tags", type="list", default=[]),
+        VariableDefinition(key="nick", type="string", default="x"),
+        VariableDefinition(key="weird", type="timestamp", default=0),
+    ])
+    dictionary.apply_defaults(engine.state)
+    errors = dictionary.validate(engine.state)
+    assert_true(any("weird" in e and "类型未识别" in e for e in errors), "未知变量类型应被报告")
+
+    engine.state.set_var("flag", "yes")
+    bool_errors = dictionary.validate(engine.state)
+    assert_true(any("flag" in e and "布尔值" in e for e in bool_errors), "非布尔值赋给 bool 变量应被报告")
+
+    engine.state.set_var("flag", False)
+    engine.state.set_var("tags", "not-a-list")
+    list_errors = dictionary.validate(engine.state)
+    assert_true(any("tags" in e and "列表" in e for e in list_errors), "非列表赋给 list 变量应被报告")
+
+
 def test_audio_manager_tracks_tracks_and_volume() -> None:
     audio = AudioManager(logger=lambda _: None)
     audio.play_bgm("audio/school.mp3", volume=0.8)
@@ -1057,6 +1100,9 @@ def test_rig_project_validates_parts_and_motion() -> None:
     repository = RigProjectRepository()
     errors = repository.validate(rig)
     assert_true(errors == [], f"绑定工程应通过校验: {errors}")
+
+    warnings = repository.validate_warnings(rig)
+    assert_true(any("blink" in w and "没有关键帧" in w for w in warnings), "空动作片段应进入告警层")
 
     broken_body = RigPart(part_id="body", name="身体", part_kind="body", parent_id="missing")
     broken_rig = CharacterRig(character_id="luna", parts=[broken_body])
@@ -3520,6 +3566,8 @@ def main() -> None:
         test_history_viewer,
         test_variable_dictionary,
         test_validator_negative_edges,
+        test_face_brows_and_audio_spec_enum_edges,
+        test_variable_dict_recognized_types_and_unknown,
         test_audio_manager_tracks_tracks_and_volume,
         test_event_rule_engine,
         test_manifest_load,

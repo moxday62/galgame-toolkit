@@ -10,6 +10,9 @@ from dataclasses import dataclass, field
 from typing import Any
 
 
+VALID_AUDIO_KIND = {"bgm", "voice", "se", "ambient"}
+
+
 @dataclass
 class PortraitVariant:
     """角色表情差分。"""
@@ -138,3 +141,13 @@ class AudioArtSpec:
     volume: float = 1.0
     duration: float | None = None
     meta: dict[str, Any] = field(default_factory=dict)
+
+    def validate(self) -> list[str]:
+        errors: list[str] = []
+        if self.kind not in VALID_AUDIO_KIND:
+            errors.append(f"未知音频类型: {self.kind}")
+        if not 0.0 <= self.volume <= 1.0:
+            errors.append("音量必须在 0~1 之间")
+        if self.duration is not None and self.duration < 0:
+            errors.append("音频时长不能为负")
+        return errors

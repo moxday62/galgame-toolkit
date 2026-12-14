@@ -93,4 +93,8 @@ class RigProjectRepository:
                 warnings.append(
                     f"嘴部部件 {part.part_id} 缺少差分嘴型: {', '.join(missing)}"
                 )
+        for motion in rig.animations.values():
+            clip = MotionClip.from_dict(motion) if isinstance(motion, dict) else motion
+            if not clip.frames:
+                warnings.append(f"动作片段 {clip.motion_id} 没有关键帧（待补帧）")
         return warnings
