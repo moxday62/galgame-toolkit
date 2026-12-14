@@ -23,7 +23,7 @@ ROLLBACK_KEYS = {"escape", "esc", "right_click"}
 class InputEvent:
     """统一输入事件，后端把键盘/鼠标/触摸转换成这个结构。
 
-    kind: `mouse_click` 或 `key_press`；
+    kind: `mouse_click`、`key_press` 或 `quit`；
     x/y: 鼠标坐标；button: 鼠标键（0 左键 / 2 右键）；
     key: 按键名；target/target_index: 命中目标；
     payload: 后端附带的扩展信息。
@@ -37,6 +37,10 @@ class InputEvent:
     target: str | None = None
     target_index: int | None = None
     payload: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def is_quit(self) -> bool:
+        return self.kind == "quit"
 
     @property
     def is_mouse_click(self) -> bool:

@@ -30,6 +30,15 @@ _KEY_KINDS = {
     "keyboard",
     "press",
 }
+_QUIT_KINDS = {
+    "quit",
+    "close",
+    "windowclose",
+    "window_closed",
+    "windowcloseevent",
+    "terminate",
+    "exit",
+}
 
 # pygame 鼠标按键常量（1 左 / 2 中 / 3 右）-> InputEvent.button（左 0 / 中 1 / 右 2）
 _PYGAME_BUTTON = {1: 0, 2: 1, 3: 2}
@@ -57,6 +66,8 @@ def _normalize_kind(raw: Any) -> str | None:
     if kind is None:
         return None
     kind = str(kind).strip().lower()
+    if kind in _QUIT_KINDS:
+        return "quit"
     if kind in _MOUSE_KINDS:
         return "mouse_click"
     if kind in _KEY_KINDS:
@@ -92,6 +103,9 @@ def map_raw_event(raw: Any) -> InputEvent | None:
     kind = _normalize_kind(raw)
     if kind is None:
         return None
+
+    if kind == "quit":
+        return InputEvent(kind="quit")
 
     if kind == "mouse_click":
         button = _normalize_button(_get(raw, "button"))

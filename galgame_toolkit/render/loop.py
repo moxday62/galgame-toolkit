@@ -6,6 +6,7 @@ import time
 from typing import Any
 
 from ..assets.resolver import ResourceResolver
+from ..common.errors import EngineStateError
 from ..engine import GalGameEngine
 from ..rig.repository import RigProjectRepository
 from ..ui.input_event import InputEvent
@@ -32,12 +33,15 @@ class RenderLoop:
         engine: GalGameEngine,
         renderer: Renderer | None = None,
         backends: CharacterBackendRegistry | None = None,
+        event_source: Any = None,
     ):
         self.engine = engine
         self.renderer = renderer or NullRenderer()
         self.adapter = SceneAdapter()
         self._resolver = ResourceResolver(engine.resources) if engine.resources else None
         self.registry = backends or CharacterBackendRegistry(resolver=self._resolver)
+        # 可选事件源：可调用对象，返回原始事件可迭代；缺省尝试 pygame.event.get()。
+        self.event_source = event_source
         self._loaded: set[str] = set()
         self._repo = RigProjectRepository()
         self._last_time: float | None = None
@@ -63,12 +67,71 @@ class RenderLoop:
         return self.render_current()
 
     def process_raw_event(self, raw: Any) -> RenderScene | None:
-        """把后端原始事件归一化后分发；识别不了的事件忽略，返回 None。"""
+        """把后端原始事件归一化后分发；识别不了或未进入剧情节点时忽略，返回 None。"""
 
         event = map_raw_event(raw)
         if event is None:
             return None
-        return self.process_event(event)
+        try:
+            return self.process_event(event)
+        except EngineStateError:
+            return None
+
+    def poll_raw_events(self) -> list[Any]:
+        """从事件源取一批原始事件；无可用窗口框架时返回空列表，不抛错。"""
+
+        if self.event_source is not None:
+            try:
+                return list(self.event_source())
+            except Exception:
+                return []
+        try:
+            import pygame
+
+            return list(pygame.event.get())
+        except Exception:
+            return []
+
+    def pump_events(self) -> list[RenderScene]:
+        """批量处理当前队列里的原始事件；返回各事件产生的新场景。"""
+
+        scenes: list[RenderScene] = []
+        for raw in self.poll_raw_events():
+            scene = self.process_raw_event(raw)
+            if scene is not None:
+                scenes.append(scene)
+        return scenes
+
+    def run(self, max_frames: int | None = None, stop_on_quit: bool = True) -> int:
+        """常驻主循环：setup 后每帧取事件、分发、渲染，直到退出事件或帧数上限。
+
+        返回实际处理的帧数。无窗口框架时事件队列为空，循环按 ``max_frames``
+        收敛；不传上限且没有退出事件会一直循环，调用方需自行保证停止条件。
+        """
+
+        self.setup()
+        frames = 0
+        try:
+            while True:
+                quit_seen = False
+                for raw in self.poll_raw_events():
+                    event = map_raw_event(raw)
+                    if event is None:
+                        continue
+                    if stop_on_quit and event.is_quit:
+                        quit_seen = True
+                        continue
+                    try:
+                        self.process_event(event)
+                    except EngineStateError:
+                        continue
+                self.render_current()
+                frames += 1
+                if quit_seen or (max_frames is not None and frames >= max_frames):
+                    break
+        finally:
+            self.teardown()
+        return frames
 
     def _synchronize_backends(self, scene: RenderScene) -> None:
         delta = self._frame_delta()

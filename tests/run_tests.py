@@ -910,7 +910,9 @@ def test_raw_event_mapper_normalizes_mouse_and_key() -> None:
     escape = map_raw_event(SimpleNamespace(type="KEYDOWN", key="escape"))
     assert_true(escape is not None and escape.is_rollback_key, "Esc 应识别为回退键")
 
-    assert_true(map_raw_event({"type": "quit"}) is None, "未知事件类型应返回 None")
+    quit_evt = map_raw_event({"type": "quit"})
+    assert_true(quit_evt is not None and quit_evt.is_quit, "关闭窗口应识别为退出事件")
+    assert_true(map_raw_event({"type": "editor"}) is None, "未知事件类型应返回 None")
     assert_true(map_raw_event(None) is None, "空事件应返回 None")
 
 
@@ -948,6 +950,43 @@ def test_render_loop_processes_event() -> None:
     scene = loop.process_event(event)
     assert_true(scene.characters[0].character_id == "luna", "点击进入角色节点后场景应刷新角色")
     assert_true(engine.current_node.id == "quiet", "渲染循环应把点击事件交给引擎")
+
+
+def test_render_loop_pumps_injected_raw_events() -> None:
+    engine = GalGameEngine(build_script())
+    engine.jump("start")
+    queue = [
+        {"type": "key", "key": "enter"},
+        {"type": "mouse", "button": 1, "x": 10, "y": 10},
+    ]
+    loop = RenderLoop(engine, NullRenderer(), event_source=lambda: queue)
+
+    scenes = loop.pump_events()
+    assert_true(len(scenes) == 2, "两个可识别事件都应被事件泵处理")
+
+    frames = loop.run(max_frames=2)
+    assert_true(frames == 2, "主循环应按帧数上限跑满两帧")
+
+
+def test_render_loop_stops_on_quit_event() -> None:
+    engine = GalGameEngine(build_script())
+    loop = RenderLoop(engine, NullRenderer(), event_source=lambda: [{"type": "quit"}])
+
+    frames = loop.run()
+    assert_true(frames == 1, "收到退出事件应在第一帧后停止主循环")
+
+
+def test_render_loop_poll_degrades_without_framework() -> None:
+    engine = GalGameEngine(build_script())
+
+    def _boom() -> list[object]:
+        raise RuntimeError("no framework")
+
+    broken = RenderLoop(engine, NullRenderer(), event_source=_boom)
+    assert_true(broken.poll_raw_events() == [], "事件源异常时应降级为空列表")
+
+    plain = RenderLoop(engine, NullRenderer())
+    assert_true(isinstance(plain.poll_raw_events(), list), "无事件源不应抛错")
 
 
 def test_keyboard_navigates_choices_and_confirms() -> None:
@@ -3696,6 +3735,9 @@ def main() -> None:
         test_raw_event_mapper_normalizes_mouse_and_key,
         test_input_event_dispatches_choice_and_advance,
         test_render_loop_processes_event,
+        test_render_loop_pumps_injected_raw_events,
+        test_render_loop_stops_on_quit_event,
+        test_render_loop_poll_degrades_without_framework,
         test_keyboard_navigates_choices_and_confirms,
         test_blank_click_completes_text_then_holds,
         test_rollback_on_right_click_and_escape,
