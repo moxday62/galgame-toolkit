@@ -12,10 +12,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Sequence, TYPE_CHECKING
 
-import numpy as np
-from PIL import Image
+# numpy / Pillow 属于可选依赖（`image` extra）。模块导入期不加载，
+# 只有真正调用像素化函数时才在函数内导入；未安装 image extra 的环境
+# 仍能正常导入本模块（含规格/结果类型），调用处按缺失依赖降级。
+if TYPE_CHECKING:  # pragma: no cover - 仅用于静态类型标注
+    import numpy as np
+    from PIL import Image
 
 
 @dataclass(frozen=True)
@@ -49,7 +53,9 @@ def hex_to_rgb(h: str) -> tuple[int, int, int]:
     return (v >> 16) & 255, (v >> 8) & 255, v & 255
 
 
-def _load_palette(palette: Sequence[str] | None) -> np.ndarray | None:
+def _load_palette(palette: Sequence[str] | None) -> "np.ndarray | None":
+    import numpy as np
+
     if not palette:
         return None
     colors = [hex_to_rgb(str(h)) for h in palette]
@@ -57,14 +63,14 @@ def _load_palette(palette: Sequence[str] | None) -> np.ndarray | None:
 
 
 def pixelize_array(
-    image: Image.Image,
+    image: "Image.Image",
     size: int,
     crop_bottom: float = 0.0,
     white_bg: bool = False,
     threshold: int = 243,
     keep_aspect: bool = False,
     palette: Sequence[str] | None = None,
-) -> tuple[np.ndarray, tuple[int, int]]:
+) -> tuple["np.ndarray", tuple[int, int]]:
     """对 PIL 图做像素化变换，返回 RGBA numpy 数组与最终尺寸。
 
     - ``crop_bottom``：按比例裁掉底部一条（用于去平台水印条），0 表示不裁；
@@ -74,6 +80,9 @@ def pixelize_array(
     - ``palette``：锁定色板（十六进制列表），传入后每个像素取最近色，不引入新颜色；
       不传则跳过量化，保留原图 RGB。
     """
+
+    import numpy as np
+    from PIL import Image
 
     if size < 1:
         raise ValueError("像素化尺寸必须为正整数")
@@ -137,6 +146,8 @@ def pixelize_image(
     src = Path(source)
     dst = Path(destination)
     warnings: list[str] = []
+
+    from PIL import Image
 
     if not src.exists():
         return PixelizeResult(
