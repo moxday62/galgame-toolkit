@@ -1,6 +1,6 @@
 # Galgame Python 工具库
 
-一个面向 AI 剧情生成与视觉小说开发的 Python 函数库，覆盖剧情节点、分支选项、变量好感度、条件标签、存档回滚、对话回顾、资源注册、演出指令、设置项、插件扩展、基础输入交互和素材探测。当前版本：`0.15.8`。
+一个面向 AI 剧情生成与视觉小说开发的 Python 函数库，覆盖剧情节点、分支选项、变量好感度、条件标签、存档回滚、对话回顾、资源注册、演出指令、设置项、插件扩展、基础输入交互和素材探测。当前版本：`0.15.9`。
 
 > ## ⚠️ 实验原型 · 未经过严谨测试（请先阅读）
 >
@@ -20,9 +20,10 @@
 galgame_toolkit/
 ├── common/             # 配置、统一异常、插件基类
 ├── core/               # 状态、脚本、路由、对话、表达式、历史、回滚、变量字典
-├── assets/             # 立绘、背景、特效、音频、资源注册表、Manifest、美术管线
+├── assets/             # 立绘、背景、特效、音频、资源注册表、Manifest、美术管线、本地素材探测
 │   ├── registry/
-│   └── art/
+│   ├── art/
+│   └── probe.py        # 素材存在性/扩展名/PNG 头探测与最小 PNG 测试图生成
 ├── ui/                 # 选项菜单、主菜单、设置状态、输入事件、选项布局
 ├── events/             # 触发器、事件规则引擎
 ├── story_builder/      # 小说/资料解析、大纲、角色简报、剧本转换与导出
@@ -901,7 +902,7 @@ galgame_toolkit/render/
 ├── pygame_renderer.py   # 可选 pygame 简易预览后端
 ├── loop.py              # 渲染调度器与事件分发入口
 ├── image_cache.py       # 图片条目缓存与缺失素材占位状态
-└── asset_probe.py       # 本地素材存在性探测与最小 PNG 测试图生成
+└── asset_probe.py       # 兼容重导出：素材探测已下沉到 assets/probe.py
 ```
 
 ### 基本用法
@@ -986,11 +987,13 @@ CLI：`galgame-toolkit rig-extract <config.json> --source <sheet 目录> --out <
 `AssetProbe` 只检查 Manifest 中登记的本地文件是否存在、扩展名是否支持，不解析图片像素：
 
 ```python
-from galgame_toolkit.render import AssetProbe
+from galgame_toolkit.assets.probe import AssetProbe
 
 report = AssetProbe(bundle).scan()
 print(report.ok, report.missing_images, report.missing_audio)
 ```
+
+> 历史代码从 `galgame_toolkit.render.asset_probe` 导入仍可用（兼容重导出），新代码请直接走资源层 `galgame_toolkit.assets.probe`。
 
 支持探测的图片扩展名：`.png`、`.jpg`、`.jpeg`、`.webp`、`.svg`；音频按 Manifest 路径检查存在性。图片素材覆盖角色立绘/服装、背景、CG 和 UI 对话框底图、边框、名字框、选项按钮。
 
