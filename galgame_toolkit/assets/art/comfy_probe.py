@@ -293,7 +293,7 @@ class ComfyUIProbe:
     def build_txt2img_workflow(self, request: dict[str, Any]) -> dict[str, Any]:
         """构造标准文生图 API 工作流，按请求字段可选接入 LoRA / IPAdapter / ControlNet / Hires / Upscale。
 
-        基础节点：CheckpointLoaderSimple → CLIPTextEncode(正/负) → EmptyLatentImage
+        基础节点（sdxl）：CheckpointLoaderSimple → CLIPTextEncode(正/负) → EmptyLatentImage
         → KSampler → VAEDecode → SaveImage。
         可选节点：
         - LoraLoader 插在 checkpoint 与文本编码之间；
@@ -301,9 +301,15 @@ class ComfyUIProbe:
         - ControlNetApplyAdvanced 接正/负条件与控制参考图；
         - Hires：一段全噪采样 → LatentUpscaleBy → 二段低 denoise 细化；
         - ImageUpscaleWithModel 接解码结果。
+        model_family=flux 时改走分离式 UNet + 双 CLIP + CLIPTextEncodeFlux 链路
+        （见 `_build_flux_txt2img`）。
         checkpoint/LoRA/ControlNet/放大模型未指定时，对应节点留空或不接入，
         工作流结构仍可被 `validate_txt2img_workflow` 校验。
         """
+
+        family = str(request.get("model_family") or "sdxl").strip().lower()
+        if family == "flux":
+            return self._build_flux_txt2img(request)
 
         checkpoint = request.get("checkpoint") or ""
         lora_name = request.get("lora") or ""
@@ -487,6 +493,97 @@ class ComfyUIProbe:
         }
         return workflow
 
+    def _build_flux_txt2img(self, request: dict[str, Any]) -> dict[str, Any]:
+        """构造 FLUX dev 文生图 API 工作流（分离式 UNet + 双 CLIP + Flux 编码）。
+
+        节点口径对照本机 ComfyUI 核心与 ComfyUI-GGUF 源码：
+        - UNet：原生 `UNETLoader`，GGUF 量化走 `UnetLoaderGGUF`；
+        - 双 CLIP：原生 `DualCLIPLoader`（type=flux），GGUF 走 `DualCLIPLoaderGGUF`；
+        - 正向：`CLIPTextEncodeFlux`（clip_l 与 t5xxl 同句提示词 + guidance）；
+        - 负向：FLUX dev 无负向条件，接空 `CLIPTextEncode` 占位；
+        - 空潜空间：`EmptyFlux2LatentImage`；采样 CFG 固定 1.0。
+        LoRA / IPAdapter / ControlNet / Hires 暂不挂到 FLUX 段，解码后放大模型可选接入。
+        """
+
+        unet = request.get("unet_name") or ""
+        clip1 = request.get("clip_name1") or ""
+        clip2 = request.get("clip_name2") or ""
+        vae_name = request.get("vae_name") or ""
+        gguf = bool(request.get("flux_gguf"))
+        guidance = float(request.get("flux_guidance", 3.5))
+        prompt = request.get("prompt", "")
+        seed = int(request.get("seed", 0) or 0)
+
+        unet_node = "UnetLoaderGGUF" if gguf else "UNETLoader"
+        unet_inputs: dict[str, Any] = {"unet_name": unet}
+        if not gguf:
+            unet_inputs["weight_dtype"] = "default"
+
+        clip_node = "DualCLIPLoaderGGUF" if gguf else "DualCLIPLoader"
+
+        workflow: dict[str, Any] = {
+            "50": {"class_type": unet_node, "inputs": unet_inputs},
+            "51": {
+                "class_type": clip_node,
+                "inputs": {"clip_name1": clip1, "clip_name2": clip2, "type": "flux"},
+            },
+            "52": {
+                "class_type": "CLIPTextEncodeFlux",
+                "inputs": {
+                    "clip": ["51", 0],
+                    "clip_l": prompt,
+                    "t5xxl": prompt,
+                    "guidance": guidance,
+                },
+            },
+            "53": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["51", 0], "text": ""}},
+            "54": {
+                "class_type": "EmptyFlux2LatentImage",
+                "inputs": {
+                    "width": int(request.get("width", 1024)),
+                    "height": int(request.get("height", 1024)),
+                    "batch_size": 1,
+                },
+            },
+            "16": {"class_type": "VAELoader", "inputs": {"vae_name": vae_name}},
+            "6": {
+                "class_type": "KSampler",
+                "inputs": {
+                    "model": ["50", 0],
+                    "positive": ["52", 0],
+                    "negative": ["53", 0],
+                    "latent_image": ["54", 0],
+                    "seed": seed,
+                    "steps": int(request.get("steps", 25)),
+                    "cfg": 1.0,
+                    "sampler_name": request.get("sampler", "euler"),
+                    "scheduler": request.get("scheduler", "normal"),
+                    "denoise": 1.0,
+                },
+            },
+            "7": {"class_type": "VAEDecode", "inputs": {"samples": ["6", 0], "vae": ["16", 0]}},
+        }
+
+        image_output = "7"
+        upscale_model = request.get("upscale_model")
+        if upscale_model:
+            workflow["12"] = {"class_type": "UpscaleModelLoader", "inputs": {"model_name": upscale_model}}
+            workflow["13"] = {
+                "class_type": "ImageUpscaleWithModel",
+                "inputs": {
+                    "upscale_model": ["12", 0],
+                    "image": ["7", 0],
+                    "upscale_by": float(request.get("upscale_scale", 2.0)),
+                },
+            }
+            image_output = "13"
+
+        workflow["15"] = {
+            "class_type": "SaveImage",
+            "inputs": {"images": [image_output, 0], "filename_prefix": request.get("prefix", "galgame_flux")},
+        }
+        return workflow
+
     def validate_txt2img_workflow(self, workflow: dict[str, Any]) -> list[str]:
         """校验文生图工作流是否包含采样、加载与编码节点。"""
 
@@ -494,9 +591,16 @@ class ComfyUIProbe:
         if not isinstance(workflow, dict):
             return ["工作流必须是节点字典"]
         node_classes = {node.get("class_type") for node in workflow.values() if isinstance(node, dict)}
-        for required in {"CheckpointLoaderSimple", "CLIPTextEncode", "KSampler", "VAEDecode", "SaveImage"}:
+        for required in {"KSampler", "VAEDecode", "SaveImage"}:
             if required not in node_classes:
                 errors.append(f"缺少 `{required}` 节点")
+        has_checkpoint = "CheckpointLoaderSimple" in node_classes
+        has_unet = bool(node_classes & {"UNETLoader", "UnetLoaderGGUF"})
+        if not (has_checkpoint or has_unet):
+            errors.append("缺少模型加载节点（CheckpointLoaderSimple 或 UNetLoader/UnetLoaderGGUF）")
+        has_encoder = bool(node_classes & {"CLIPTextEncode", "CLIPTextEncodeFlux"})
+        if not has_encoder:
+            errors.append("缺少文本编码节点（CLIPTextEncode 或 CLIPTextEncodeFlux）")
         return errors
 
     def build_img2img_workflow(

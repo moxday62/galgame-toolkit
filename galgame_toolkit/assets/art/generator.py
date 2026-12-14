@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Any
 
 VALID_CONTROLNET_MODES = {"balanced", "prompt", "negative"}
+# 模型族：sdxl 走单文件 checkpoint 链路；flux 走分离式 UNet + 双 CLIP 链路。
+VALID_MODEL_FAMILIES = {"sdxl", "flux"}
 # 严格限制在 0~1 的强度/重绘系数。
 _CLAMPED_01_FIELDS = ("image_strength", "controlnet_strength", "hires_denoise")
 # 必须为正数的比例/尺寸/步数字段。
@@ -76,6 +78,14 @@ class GenerateRequest:
     hires_denoise: float = 0.5
     hires_scale_by: float = 1.5
     hires_method: str = "nearest-exact"
+    # 模型族：sdxl 单文件 checkpoint；flux 分离 UNet + 双 CLIP。
+    model_family: str = "sdxl"
+    # FLUX 分离式加载：UNet/扩散模型名、双文本编码器名（clip_l、t5xxl）、guidance、是否 GGUF 加载器。
+    unet_name: str | None = None
+    clip_name1: str | None = None
+    clip_name2: str | None = None
+    flux_guidance: float = 3.5
+    flux_gguf: bool = False
     # AnimateDiff 动画帧链：运动模块文件名（models/animatediff_models），空=静态图链路。
     animatediff_model: str | None = None
     # 动画帧数；启用运动模块时作为空潜空间 batch_size，须 ≥16。
@@ -118,6 +128,12 @@ class GenerateRequest:
             "hires_denoise": self.hires_denoise,
             "hires_scale_by": self.hires_scale_by,
             "hires_method": self.hires_method,
+            "model_family": self.model_family,
+            "unet_name": self.unet_name,
+            "clip_name1": self.clip_name1,
+            "clip_name2": self.clip_name2,
+            "flux_guidance": self.flux_guidance,
+            "flux_gguf": self.flux_gguf,
             "animatediff_model": self.animatediff_model,
             "frame_count": self.frame_count,
             "motion_lora": self.motion_lora,
@@ -156,6 +172,17 @@ class GenerateRequest:
         mode = str(self.controlnet_mode or "").strip().lower()
         if mode not in VALID_CONTROLNET_MODES:
             errors.append(f"未知 ControlNet 模式: {self.controlnet_mode}")
+
+        family = str(self.model_family or "sdxl").strip().lower()
+        if family not in VALID_MODEL_FAMILIES:
+            errors.append(f"未知模型族: {self.model_family}")
+        if family == "flux":
+            if not (self.unet_name and self.clip_name1 and self.clip_name2):
+                errors.append("FLUX 链路需同时提供 unet_name、clip_name1、clip_name2")
+            if not self.vae_name:
+                errors.append("FLUX 链路需提供独立 VAE（ae.safetensors）")
+            if not (0.0 <= self.flux_guidance <= 100.0):
+                errors.append("FLUX guidance 须在 0~100 之间")
 
         # 成对依赖：可选节点两侧必须同时提供，单边配置属于矛盾。
         if bool(self.controlnet_name) != bool(self.controlnet_image):

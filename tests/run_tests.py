@@ -3264,6 +3264,86 @@ def test_generate_request_validates_animatediff_frames() -> None:
     assert_true(static.validate() == [], "未挂运动模块时帧数不作动画校验")
 
 
+def test_comfy_flux_txt2img_native_chain() -> None:
+    from galgame_toolkit.assets import ComfyUIProbe
+
+    probe = ComfyUIProbe(timeout=1.0)
+    payload = {
+        "model_family": "flux", "prompt": "anime girl", "seed": 1,
+        "unet_name": "flux1-dev-fp8.safetensors",
+        "clip_name1": "clip_l.safetensors",
+        "clip_name2": "t5xxl_fp8_e4m3fn.safetensors",
+        "vae_name": "ae.safetensors", "flux_guidance": 3.5,
+    }
+    workflow = probe.build_txt2img_workflow(payload)
+    errors = probe.validate_txt2img_workflow(workflow)
+    assert_true(errors == [], f"FLUX 工作流应齐全: {errors}")
+
+    classes = {node.get("class_type") for node in workflow.values()}
+    for required in {"UNETLoader", "DualCLIPLoader", "CLIPTextEncodeFlux", "EmptyFlux2LatentImage", "KSampler", "VAEDecode", "SaveImage"}:
+        assert_true(required in classes, f"FLUX 缺少 {required}")
+    assert_true("CheckpointLoaderSimple" not in classes, "FLUX 不应接单文件 checkpoint 加载器")
+
+    clip = _nodes_of_type(workflow, "DualCLIPLoader")[0]
+    assert_true(clip["inputs"]["type"] == "flux", "双 CLIP 类型应为 flux")
+    assert_true(clip["inputs"]["clip_name1"] == "clip_l.safetensors", "CLIP1 透传")
+    assert_true(clip["inputs"]["clip_name2"] == "t5xxl_fp8_e4m3fn.safetensors", "CLIP2 透传")
+
+    encoder = _nodes_of_type(workflow, "CLIPTextEncodeFlux")[0]
+    assert_true(encoder["inputs"]["guidance"] == 3.5, "guidance 透传")
+    sampler = _nodes_of_type(workflow, "KSampler")[0]
+    assert_true(sampler["inputs"]["cfg"] == 1.0, "FLUX 采样 CFG 固定 1.0")
+    assert_true(sampler["inputs"]["model"] == ["50", 0], "采样器接 UNet 输出")
+    assert_true(sampler["inputs"]["positive"] == ["52", 0], "正向接 Flux 编码输出")
+    dec = _nodes_of_type(workflow, "VAEDecode")[0]
+    assert_true(dec["inputs"]["vae"] == ["16", 0], "FLUX 解码接独立 VAE")
+
+
+def test_comfy_flux_txt2img_gguf_chain() -> None:
+    from galgame_toolkit.assets import ComfyUIProbe
+
+    probe = ComfyUIProbe(timeout=1.0)
+    payload = {
+        "model_family": "flux", "flux_gguf": True, "prompt": "x", "seed": 1,
+        "unet_name": "flux1-dev-Q4_K_S.gguf",
+        "clip_name1": "clip_l.safetensors",
+        "clip_name2": "t5xxl_fp8_e4m3fn.safetensors",
+        "vae_name": "ae.safetensors",
+    }
+    workflow = probe.build_txt2img_workflow(payload)
+    errors = probe.validate_txt2img_workflow(workflow)
+    assert_true(errors == [], f"GGUF FLUX 工作流应齐全: {errors}")
+
+    unet = _nodes_of_type(workflow, "UnetLoaderGGUF")
+    clip = _nodes_of_type(workflow, "DualCLIPLoaderGGUF")
+    assert_true(len(unet) == 1 and len(clip) == 1, "GGUF 链路应接 GGUF 加载器")
+    assert_true("UNETLoader" not in {n.get("class_type") for n in workflow.values()}, "GGUF 不应接原生 UNETLoader")
+
+
+def test_generate_request_validates_flux_group() -> None:
+    from galgame_toolkit.assets import GenerateRequest
+
+    missing = GenerateRequest(prompt="立绘", model_family="flux")
+    joined = " | ".join(missing.validate())
+    for token in ("unet_name", "clip_name1", "clip_name2", "VAE"):
+        assert_true(token in joined, f"FLUX 缺 {token} 应报错: {joined}")
+
+    bad_family = GenerateRequest(prompt="立绘", model_family="pony")
+    assert_true(any("模型族" in e for e in bad_family.validate()), "非法模型族应报错")
+
+    bad_guidance = GenerateRequest(
+        prompt="立绘", model_family="flux", unet_name="u", clip_name1="c1", clip_name2="c2",
+        vae_name="ae.safetensors", flux_guidance=150.0,
+    )
+    assert_true(any("guidance" in e for e in bad_guidance.validate()), "guidance 越界应报错")
+
+    good = GenerateRequest(
+        prompt="立绘", model_family="flux", unet_name="u", clip_name1="c1", clip_name2="c2",
+        vae_name="ae.safetensors",
+    )
+    assert_true(good.validate() == [], "完整 FLUX 请求应合法")
+
+
 def test_generate_request_serializes_ipadapter_and_hires() -> None:
     from galgame_toolkit.assets import GenerateRequest
 
@@ -4032,6 +4112,9 @@ def main() -> None:
         test_comfy_txt2img_attaches_animatediff,
         test_comfy_img2img_attaches_animatediff,
         test_generate_request_validates_animatediff_frames,
+        test_comfy_flux_txt2img_native_chain,
+        test_comfy_flux_txt2img_gguf_chain,
+        test_generate_request_validates_flux_group,
         test_generate_request_serializes_ipadapter_and_hires,
         test_pixelize_parameter_matrix,
         test_pixelize_missing_source_fails_plainly,

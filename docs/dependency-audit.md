@@ -45,6 +45,21 @@
 1. ~~可选：抽象渲染/场景接口，便于接入 Web/Godot/Unity 后端~~（0.15.13 已落地为 `SceneSource` / `SceneBuilder` 协议；真实跨引擎后端接入仍属后续专项）。
 2. 复核 `assets/` 与 `rig/` 之间的兄弟层引用：probe 已方法内惰性加载，rig 包级已惰性导出，方向合规（L1 平级纯解析），无需下沉。
 
+## 本轮落地结果（0.15.15）
+
+**改动**
+- `GenerateRequest` 增加 `model_family`（sdxl/flux，默认 sdxl）与 FLUX 分离式字段 `unet_name`/`clip_name1`/`clip_name2`/`flux_guidance`/`flux_gguf`；校验模型族枚举、FLUX 成组依赖（UNet + 双编码器 + 独立 VAE）、guidance 0~100。
+- `comfy_probe.py` 文生图按族分流：`model_family=flux` 走 `_build_flux_txt2img`——原生 `UNETLoader`/GGUF `UnetLoaderGGUF`、`DualCLIPLoader`/`DualCLIPLoaderGGUF`（type=flux）、`CLIPTextEncodeFlux`（clip_l/t5xxl 同句 + guidance）、空负向占位、`EmptyFlux2LatentImage`，采样 CFG 固定 1.0；文生图校验兼容 checkpoint 与 UNet 两套加载/编码节点。
+- 后端对 FLUX 段忽略 LoRA/IPAdapter/ControlNet/Hires 并告警，meta 回传模型族与 UNet。
+
+**自测**
+- 全量回归 **190 项通过、0 失败、0 跳过**；`compileall` 干净；分层扫描无新增 L1/L0→L2 反向边。
+- 新增用例：原生/GGUF 两条 FLUX 节点链与引用、CFG=1.0、双 CLIP 类型透传；模型族成组依赖与 guidance 校验。
+
+**自评**
+- 已达成：FLUX 分离式加载—编码—采样—解码在构造层闭环，节点 class_type 与端口对照本机 ComfyUI 核心及 ComfyUI-GGUF 源码核对；sdxl 既有链路不受分流影响。
+- 未达成（环境/口径断口）：FLUX 的 LoRA/IPAdapter/ControlNet/Hires 未挂接；图生图 FLUX、ADetailer、Regional Prompter、diffusers 目录加载仍无实测样例，未硬写。
+
 ## 本轮落地结果（0.15.14）
 
 **改动**
