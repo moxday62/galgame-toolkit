@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, TYPE_CHECKING
 
-from ..engine import GalGameEngine
 from ..assets.character import CharacterState
 from ..assets.resolver import ResourceResolver
 from .scene import RenderBackground, RenderCamera, RenderCG, RenderCharacter, RenderDialogueBox, RenderScene
+
+if TYPE_CHECKING:
+    from ..engine import GalGameEngine
 
 
 class SceneAdapter:

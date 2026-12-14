@@ -30,19 +30,33 @@
 - `toolbox/service.py` 作为门面薄函数串起全库各域，是唯一允许集中装配的胶水层。
 - `story_builder/adapter.py` 依赖 `core.story`。
 
-### 装配层内部环（L2 之间，本轮不动）
+### 装配层引用方向（L2 之间）
 
-- `engine` ↔ `render/loop.py`、`render/adapter.py`：装配层互相引用形成环的雏形。解开需要先把 engine 对渲染的职责抽成接口，改动面大、风险高，留到后续专项。
-- `toolbox/service` 对各域为单向调用，无环。
+- 经核实 `engine.py` 不反向导入 `render`；`render/loop.py`、`render/adapter.py` 原先对 `GalGameEngine` 的引用全部是参数类型注解，无运行时实例化或静态调用。0.15.12 起这两条导入改为 `TYPE_CHECKING` 惰性，运行时不再加载 engine，装配层运行时无环。
+- `toolbox/service` 对各域为单向聚合调用，无环。
+- 可选后续重构：若要进一步把渲染/场景职责从 engine 抽象成正式接口（便于换 Web/Godot/Unity 后端），属于接口设计专项，不影响当前运行时依赖方向。
 
 ## 本轮处置范围
 
-只做低风险、纯本地、可独立回归的解耦：下沉 asset_probe 到 assets 层，消除唯一运行时 L1→L2 反向依赖。
+只做低风险、纯本地、可独立回归的解耦：下沉 asset_probe 到 assets 层，消除唯一运行时 L1→L2 反向依赖；门面与绑定包按需惰性加载；render 对 engine 的类型引用降为检查期导入。
 
 ## 后续待办（未接）
 
-1. engine ↔ render 装配层解环：抽象渲染/场景接口，去掉反向 import。
+1. 可选：抽象渲染/场景接口，便于接入 Web/Godot/Unity 后端（接口设计专项，当前运行时已无环）。
 2. 复核 `assets/` 与 `rig/` 之间的兄弟层引用：probe 已方法内惰性加载，rig 包级已惰性导出，方向合规（L1 平级纯解析），无需下沉。
+
+## 本轮落地结果（0.15.12）
+
+**改动**
+- `render/adapter.py`、`render/loop.py` 把 `from ..engine import GalGameEngine` 改为 `TYPE_CHECKING` 下的类型导入；`from __future__ import annotations` 下参数注解不求值，运行时 render 模块不再 import engine，去掉 render→engine 的运行时反向边。
+
+**自测**
+- 全量回归 **183 项通过、0 失败、0 跳过**；`compileall` 干净。
+- 新增用例：render 两侧对 engine 的导入必须位于 `TYPE_CHECKING` 块内，模块级运行时不得导入 engine。
+
+**自评**
+- 已达成：装配层运行时依赖单向化——`service` 胶水层单向聚合 engine 与 render，render 只在类型层引用 engine，engine 不引 render；不抽接口即消除了原记录的环雏形。
+- 未达成（可选后续）：渲染/场景正式接口抽象，用于跨引擎后端接入。
 
 ## 本轮落地结果（0.15.11）
 
@@ -70,7 +84,7 @@
 
 **自评**
 - 已达成：纯分析/探测小工具可在不加载引擎与服务门面的前提下单独 import；工具目录端口可被上层按类型机器校验；资源探测不再在导入期被动绑定绑定工程仓库。
-- 未达成（留待后续）：engine ↔ render 装配层内部环未解；rig 包级全量聚合于 0.15.11 惰性化。
+- 未达成（留待后续）：engine ↔ render 的类型层引用于 0.15.12 降为 TYPE_CHECKING 惰性；rig 包级全量聚合于 0.15.11 惰性化。
 
 ## 本轮落地结果（0.15.9）
 

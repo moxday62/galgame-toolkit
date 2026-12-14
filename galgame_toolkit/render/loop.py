@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import time
-from typing import Any
+from typing import Any, TYPE_CHECKING
 
 from ..assets.resolver import ResourceResolver
 from ..common.errors import EngineStateError
-from ..engine import GalGameEngine
 from ..rig.repository import RigProjectRepository
 from ..ui.input_event import InputEvent
 from .adapter import SceneAdapter
@@ -16,6 +15,9 @@ from .character_backend import Rig2DBackend
 from .renderer import NullRenderer, Renderer
 from .scene import RenderScene
 from ..ui.event_mapper import map_raw_event
+
+if TYPE_CHECKING:
+    from ..engine import GalGameEngine
 
 
 class RenderLoop:

@@ -3604,6 +3604,18 @@ def test_rig_package_does_not_eager_import_submodules() -> None:
     assert_true("from ." not in module_head, "rig 包级不应静态聚合各子模块，应按需惰性加载")
 
 
+def test_render_modules_import_engine_only_for_type_checking() -> None:
+    import inspect
+
+    from galgame_toolkit.render import adapter, loop
+
+    for mod in (adapter, loop):
+        source = inspect.getsource(mod)
+        head, _separator, _rest = source.partition("if TYPE_CHECKING")
+        assert_true("from ..engine import GalGameEngine" not in head, f"{mod.__name__} 不应在运行时模块级导入 engine")
+        assert_true("if TYPE_CHECKING" in source, f"{mod.__name__} 应在 TYPE_CHECKING 下导入 engine 类型")
+
+
 def test_comfy_probe_validates_offline_and_workflow_nodes() -> None:
     offline_probe = ComfyUIProbe(base_url="http://127.0.0.1:59999", timeout=1)
     offline = offline_probe.probe()
@@ -4070,6 +4082,7 @@ def main() -> None:
         test_probe_module_does_not_bind_rig_at_import,
         test_rig_package_lazy_exports_resolve,
         test_rig_package_does_not_eager_import_submodules,
+        test_render_modules_import_engine_only_for_type_checking,
         test_vision_adapters_classify_sources_and_backends,
         test_large_model_matting_backend_reports_endpoint_status,
         test_null_matting_backend_reports_body_risk,
