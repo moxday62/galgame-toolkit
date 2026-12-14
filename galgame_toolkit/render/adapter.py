@@ -2,20 +2,18 @@
 
 from __future__ import annotations
 
-from typing import Any, TYPE_CHECKING
+from typing import Any
 
 from ..assets.character import CharacterState
 from ..assets.resolver import ResourceResolver
+from .contract import SceneSource
 from .scene import RenderBackground, RenderCamera, RenderCG, RenderCharacter, RenderDialogueBox, RenderScene
-
-if TYPE_CHECKING:
-    from ..engine import GalGameEngine
 
 
 class SceneAdapter:
-    """把引擎当前帧转换成渲染场景。"""
+    """把状态源当前帧转换成渲染场景。"""
 
-    def build_scene(self, engine: GalGameEngine) -> RenderScene:
+    def build_scene(self, engine: SceneSource) -> RenderScene:
         background = self._build_background(engine)
         cg = self._build_cg(engine)
         characters = self._build_characters(engine)
@@ -40,7 +38,7 @@ class SceneAdapter:
         )
 
     @staticmethod
-    def _build_background(engine: GalGameEngine) -> RenderBackground:
+    def _build_background(engine: SceneSource) -> RenderBackground:
         current = engine.background.current
         if current is None:
             return RenderBackground()
@@ -52,7 +50,7 @@ class SceneAdapter:
         )
 
     @staticmethod
-    def _build_cg(engine: GalGameEngine) -> RenderCG | None:
+    def _build_cg(engine: SceneSource) -> RenderCG | None:
         state = engine.cg.current
         if state is None:
             return None
@@ -66,7 +64,7 @@ class SceneAdapter:
         )
 
     @staticmethod
-    def _build_characters(engine: GalGameEngine) -> list[RenderCharacter]:
+    def _build_characters(engine: SceneSource) -> list[RenderCharacter]:
         characters: list[RenderCharacter] = []
         for state in engine.characters.characters.values():
             characters.append(
@@ -86,7 +84,7 @@ class SceneAdapter:
         return characters
 
     @staticmethod
-    def _build_dialogue_box(engine: GalGameEngine) -> RenderDialogueBox:
+    def _build_dialogue_box(engine: SceneSource) -> RenderDialogueBox:
         settings = getattr(engine, "settings", None)
         box_path = getattr(settings, "dialogue_box_path", None) if settings else None
         border_path = getattr(settings, "dialogue_border_path", None) if settings else None
@@ -119,7 +117,7 @@ class SceneAdapter:
         )
 
     @staticmethod
-    def _build_camera(engine: GalGameEngine) -> RenderCamera:
+    def _build_camera(engine: SceneSource) -> RenderCamera:
         camera = engine.effects.camera
         return RenderCamera(
             position=camera.position,
@@ -129,7 +127,7 @@ class SceneAdapter:
         )
 
     @staticmethod
-    def _build_choices(engine: GalGameEngine) -> list[dict[str, Any]]:
+    def _build_choices(engine: SceneSource) -> list[dict[str, Any]]:
         node = engine.current_node
         if node is None:
             return []
@@ -145,7 +143,7 @@ class SceneAdapter:
         ]
 
     @staticmethod
-    def _resolve_portrait(engine: GalGameEngine, state: CharacterState) -> str | None:
+    def _resolve_portrait(engine: SceneSource, state: CharacterState) -> str | None:
         if not engine.resources or not engine.resources.characters.has(state.character_id):
             return None
         resolved = ResourceResolver(engine.resources).character_portrait(
@@ -154,14 +152,14 @@ class SceneAdapter:
         return str(resolved) if resolved is not None else None
 
     @staticmethod
-    def _resolve_rig_path(engine: GalGameEngine, state: CharacterState) -> str | None:
+    def _resolve_rig_path(engine: SceneSource, state: CharacterState) -> str | None:
         if not engine.resources or not engine.resources.characters.has(state.character_id):
             return None
         resolved = ResourceResolver(engine.resources).rig_path(state.character_id)
         return str(resolved) if resolved is not None else None
 
     @staticmethod
-    def _resolve_rig_format(engine: GalGameEngine, state: CharacterState) -> str:
+    def _resolve_rig_format(engine: SceneSource, state: CharacterState) -> str:
         if not engine.resources or not engine.resources.characters.has(state.character_id):
             return "static"
         resource = engine.resources.characters.get(state.character_id)

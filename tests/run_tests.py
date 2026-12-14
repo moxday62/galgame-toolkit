@@ -3604,16 +3604,24 @@ def test_rig_package_does_not_eager_import_submodules() -> None:
     assert_true("from ." not in module_head, "rig 包级不应静态聚合各子模块，应按需惰性加载")
 
 
-def test_render_modules_import_engine_only_for_type_checking() -> None:
+def test_render_modules_are_engine_independent_at_runtime() -> None:
     import inspect
 
-    from galgame_toolkit.render import adapter, loop
+    import galgame_toolkit.render.adapter as adapter
+    import galgame_toolkit.render.loop as loop
 
     for mod in (adapter, loop):
         source = inspect.getsource(mod)
-        head, _separator, _rest = source.partition("if TYPE_CHECKING")
-        assert_true("from ..engine import GalGameEngine" not in head, f"{mod.__name__} 不应在运行时模块级导入 engine")
-        assert_true("if TYPE_CHECKING" in source, f"{mod.__name__} 应在 TYPE_CHECKING 下导入 engine 类型")
+        assert_true("from ..engine import" not in source, f"{mod.__name__} 运行时不应直接导入 engine")
+        assert_true("SceneSource" in source, f"{mod.__name__} 应通过 SceneSource 契约绑定状态源")
+
+
+def test_render_contract_matches_engine_and_adapter() -> None:
+    from galgame_toolkit.render import SceneAdapter, SceneBuilder, SceneSource
+
+    engine = GalGameEngine(build_script())
+    assert_true(isinstance(engine, SceneSource), "真实引擎实例应满足 SceneSource 协议面")
+    assert_true(isinstance(SceneAdapter(), SceneBuilder), "SceneAdapter 应满足 SceneBuilder 装配协议")
 
 
 def test_comfy_probe_validates_offline_and_workflow_nodes() -> None:
@@ -4082,7 +4090,8 @@ def main() -> None:
         test_probe_module_does_not_bind_rig_at_import,
         test_rig_package_lazy_exports_resolve,
         test_rig_package_does_not_eager_import_submodules,
-        test_render_modules_import_engine_only_for_type_checking,
+        test_render_modules_are_engine_independent_at_runtime,
+        test_render_contract_matches_engine_and_adapter,
         test_vision_adapters_classify_sources_and_backends,
         test_large_model_matting_backend_reports_endpoint_status,
         test_null_matting_backend_reports_body_risk,

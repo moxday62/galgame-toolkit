@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from typing import Any, TYPE_CHECKING
+from typing import Any
 
 from ..assets.resolver import ResourceResolver
 from ..common.errors import EngineStateError
@@ -12,12 +12,10 @@ from ..ui.input_event import InputEvent
 from .adapter import SceneAdapter
 from .backend_registry import CharacterBackendRegistry
 from .character_backend import Rig2DBackend
+from .contract import SceneSource
 from .renderer import NullRenderer, Renderer
 from .scene import RenderScene
 from ..ui.event_mapper import map_raw_event
-
-if TYPE_CHECKING:
-    from ..engine import GalGameEngine
 
 
 class RenderLoop:
@@ -32,7 +30,7 @@ class RenderLoop:
 
     def __init__(
         self,
-        engine: GalGameEngine,
+        engine: SceneSource,
         renderer: Renderer | None = None,
         backends: CharacterBackendRegistry | None = None,
         event_source: Any = None,

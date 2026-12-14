@@ -2,6 +2,7 @@
 
 from .adapter import SceneAdapter
 from .asset_probe import AssetProbe, AssetProbeReport, create_minimal_png
+from .contract import SceneBuilder, SceneSource
 from .backend_profiles import BackendProfile, backend_selection_summary, get_backend_profile, list_backend_profiles
 from .backend_registry import CharacterBackendRegistry
 from .character_backend import CharacterBackend, Rig2DBackend, StaticSpriteBackend
@@ -23,6 +24,8 @@ __all__ = [
     "RenderCamera",
     "RenderCG",
     "SceneAdapter",
+    "SceneSource",
+    "SceneBuilder",
     "AssetProbe",
     "AssetProbeReport",
     "ImageCache",

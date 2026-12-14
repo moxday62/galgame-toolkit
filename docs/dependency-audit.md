@@ -34,7 +34,7 @@
 
 - 经核实 `engine.py` 不反向导入 `render`；`render/loop.py`、`render/adapter.py` 原先对 `GalGameEngine` 的引用全部是参数类型注解，无运行时实例化或静态调用。0.15.12 起这两条导入改为 `TYPE_CHECKING` 惰性，运行时不再加载 engine，装配层运行时无环。
 - `toolbox/service` 对各域为单向聚合调用，无环。
-- 可选后续重构：若要进一步把渲染/场景职责从 engine 抽象成正式接口（便于换 Web/Godot/Unity 后端），属于接口设计专项，不影响当前运行时依赖方向。
+- 0.15.13 起渲染/场景读取面收口为 `render/contract.py` 的 `SceneSource` / `SceneBuilder` 协议；adapter、loop 注解改绑协议，不再在类型层引用 engine。跨引擎后端（Web/Godot/Unity）接入时实现同一协议即可。
 
 ## 本轮处置范围
 
@@ -42,8 +42,22 @@
 
 ## 后续待办（未接）
 
-1. 可选：抽象渲染/场景接口，便于接入 Web/Godot/Unity 后端（接口设计专项，当前运行时已无环）。
+1. ~~可选：抽象渲染/场景接口，便于接入 Web/Godot/Unity 后端~~（0.15.13 已落地为 `SceneSource` / `SceneBuilder` 协议；真实跨引擎后端接入仍属后续专项）。
 2. 复核 `assets/` 与 `rig/` 之间的兄弟层引用：probe 已方法内惰性加载，rig 包级已惰性导出，方向合规（L1 平级纯解析），无需下沉。
+
+## 本轮落地结果（0.15.13）
+
+**改动**
+- 新增 `render/contract.py`：`SceneSource`（runtime_checkable Protocol，声明 background/cg/characters/settings/effects/audio/resources/choice_layout/current_node 与 `handle_input`）与 `SceneBuilder`（`build_scene(source) -> RenderScene`）。嵌套对象类型用 `Any` 降低耦合，私有帧快照方法不进公开协议面。
+- `render/adapter.py`、`render/loop.py` 的参数注解由 `GalGameEngine` 改为 `SceneSource`，运行时与类型层都不再 import engine；`render/__init__.py` 补出两个协议符号。
+
+**自测**
+- 全量回归 **184 项通过、0 失败、0 跳过**；`compileall` 干净；分层扫描无新的 L1/L0→L2 运行时反向边。
+- 新增用例：adapter/loop 源码不直接导入 engine 且绑定 SceneSource；真实引擎实例满足 SceneSource、SceneAdapter 满足 SceneBuilder。
+
+**自评**
+- 已达成：渲染适配层与调度器只依赖状态源协议，接测试桩、回放器或外部引擎桥接时无需改 render 内部；engine 与 render 之间无类型层耦合残留。
+- 未达成（后续专项）：Web/Godot/Unity 等真实跨引擎后端，尚无需求落地。
 
 ## 本轮落地结果（0.15.12）
 
@@ -56,7 +70,7 @@
 
 **自评**
 - 已达成：装配层运行时依赖单向化——`service` 胶水层单向聚合 engine 与 render，render 只在类型层引用 engine，engine 不引 render；不抽接口即消除了原记录的环雏形。
-- 未达成（可选后续）：渲染/场景正式接口抽象，用于跨引擎后端接入。
+- 未达成（0.15.13 已收口）：渲染/场景正式接口抽象，落地为 `SceneSource` / `SceneBuilder` 协议；真实跨引擎后端接入仍属后续专项。
 
 ## 本轮落地结果（0.15.11）
 
