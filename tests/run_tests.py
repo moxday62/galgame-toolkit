@@ -399,6 +399,23 @@ def test_validator_reports_fallback_and_choice_condition() -> None:
     assert_true(report.ok is False, "存在缺失引用时校验不应通过")
 
 
+def test_validator_reports_invalid_condition_operator() -> None:
+    script = StoryScript.from_dict([
+        {
+            "id": "start",
+            "conditions": [
+                {"type": "variable", "key": "affection", "operator": "=>", "value": 5},
+                {"type": "variable", "key": "affection", "operator": ">=", "value": 5},
+            ],
+            "next": "end",
+        },
+        {"id": "end", "text": "结束"},
+    ])
+    report = ScriptValidator().validate(script)
+    assert_true(any("比较符不合法" in e and "=>" in e for e in report.errors), "非法比较符应报错")
+    assert_true(not any("比较符不合法" in e and ">=" in e for e in report.errors), "合法比较符不应报错")
+
+
 def test_validator() -> None:
     report = ScriptValidator().validate(build_script())
     assert_true(report.ok, "脚本校验应通过")
@@ -752,6 +769,25 @@ def test_art_spec_and_pipeline() -> None:
         assert_true(placeholder.exists(), "占位 SVG 应写入成功")
 
 
+def test_art_spec_validates_canvas_and_border_rule() -> None:
+    bad_character = CharacterArtSpec(
+        character_id="x",
+        name="x",
+        canvas=(0, 100),
+        border_rule=BorderCleaningRule(max_border_ratio=1.5),
+    )
+    errors = bad_character.validate()
+    joined = " | ".join(errors)
+    assert_true("画布" in joined and "边框最大占比" in joined, "角色规格越界应报错: " + joined)
+
+    bad_background = BackgroundArtSpec(background_id="x", name="x", canvas=(-1, 720))
+    bg_errors = bad_background.validate()
+    assert_true(any("画布" in e for e in bg_errors), "背景画布越界应报错")
+
+    good = CharacterArtSpec(character_id="x", name="x")
+    assert_true(good.validate() == [], "默认角色规格不应报错")
+
+
 def test_border_policy_preserves_body() -> None:
     character = CharacterArtSpec(
         character_id="luna",
@@ -763,6 +799,28 @@ def test_border_policy_preserves_body() -> None:
     assert_true("legs" in report.body_risk_regions, "坐姿全身角色应标记腿部风险")
     assert_true(BorderPolicy().should_keep_body_margin(report), "存在身体风险时应保留边缘余量")
     assert_true(report.recommended_action == "mask_and_inspect", "身体风险场景应建议蒙版复查")
+
+
+def test_game_config_validates_dialogue_defaults() -> None:
+    good = GameConfig()
+    assert_true(good.validate() == [], "默认配置不应报错")
+
+    bad = GameConfig(dialogue={"type_speed": -0.1, "history_limit": -3})
+    errors = bad.validate()
+    joined = " | ".join(errors)
+    assert_true("打字速度" in joined and "历史记录" in joined, "越界对话参数应报错: " + joined)
+
+
+def test_layer_transparency_clamped_to_range() -> None:
+    from galgame_toolkit.assets import BackgroundLayer, CharacterLayer
+
+    char_layer = CharacterLayer()
+    assert_true(char_layer.show("luna", transparency=150).transparency == 100, "角色透明度越上界应夹到 100")
+    assert_true(char_layer.show("luna", transparency=-20).transparency == 0, "角色透明度越下界应夹到 0")
+
+    bg_layer = BackgroundLayer()
+    assert_true(bg_layer.set("bg.png", transparency=200).transparency == 100, "背景透明度越上界应夹到 100")
+    assert_true(bg_layer.set("bg.png", transparency=-5).transparency == 0, "背景透明度越下界应夹到 0")
 
 
 def test_novel_adapter_builds_runnable_script() -> None:
@@ -2112,6 +2170,23 @@ def test_visual_spec_round_trip() -> None:
         assert_true(False, "非法交付物种类应抛 ValueError")
     except ValueError:
         pass
+
+
+def test_visual_spec_rejects_out_of_range_values() -> None:
+    cases = [
+        lambda: PlaneSpec("p", "x", haze_share=1.5),
+        lambda: PlaneSpec("p", "x", value_range=(0.5, 0.2)),
+        lambda: MaterialSpec(ramp=[300]),
+        lambda: MaterialSpec(ramp=[10], gloss=2.0),
+        lambda: MotionSpec("p", "wave", period=0.0),
+        lambda: MotionSpec("p", "wave", amplitude=-1.0),
+    ]
+    for case in cases:
+        try:
+            case()
+            assert_true(False, "越界规格应抛 ValueError")
+        except ValueError:
+            pass
 
 
 def test_visual_qa_views_registered() -> None:
@@ -3805,6 +3880,7 @@ def main() -> None:
         test_node_condition_fallback_node_is_used,
         test_constant_expression_condition_detected,
         test_validator_reports_fallback_and_choice_condition,
+        test_validator_reports_invalid_condition_operator,
         test_validator,
         test_empty_script_rejected_by_validator,
         test_script_rejects_unknown_and_missing_field,
@@ -3830,7 +3906,10 @@ def main() -> None:
         test_settings_round_trip,
         test_settings_validates_volume_speed_and_font,
         test_art_spec_and_pipeline,
+        test_art_spec_validates_canvas_and_border_rule,
         test_border_policy_preserves_body,
+        test_game_config_validates_dialogue_defaults,
+        test_layer_transparency_clamped_to_range,
         test_novel_adapter_builds_runnable_script,
         test_novel_adapter_emits_art_requests_and_quiz_structure,
         test_placeholder_story_adapter_keeps_interface,
@@ -3924,6 +4003,7 @@ def main() -> None:
         test_iris_seed_adapts_non_blue_eye,
         test_thin_eye_layers_warns_instead_of_silent,
         test_visual_spec_round_trip,
+        test_visual_spec_rejects_out_of_range_values,
         test_visual_qa_views_registered,
         test_visual_thresholds_coherent,
         test_visual_isolated_pixel_and_palette_metric,

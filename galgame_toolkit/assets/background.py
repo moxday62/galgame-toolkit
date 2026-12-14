@@ -26,7 +26,7 @@ class BackgroundLayer:
         self.current = BackgroundState(
             path=path,
             overlay_color=overlay_color,
-            transparency=transparency,
+            transparency=max(0, min(100, transparency)),
             extra=extra,
         )
         return self.current

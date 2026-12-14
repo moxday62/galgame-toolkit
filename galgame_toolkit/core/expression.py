@@ -17,6 +17,18 @@ COMPARE_KEYWORDS = {
     "intersects_all", "has_intersection", "between", "not_between", "is_int",
     "is_float", "is_number", "is_string", "is_bool", "is_list", "is_dict",
 }
+# 静态校验认可的条件比较符全集；compare() 运行时兜底未收录符号。
+VALID_CONDITION_OPERATORS = (
+    "==", "!=", ">=", "<=", ">", "<",
+    "in", "not_in",
+    "is_int", "is_float", "is_number", "is_string", "is_bool", "is_list", "is_dict",
+    "between", "not_between", "contains", "not_contains",
+    "starts_with", "ends_with", "matches", "not_matches",
+    "trim_eq", "eq_ignore_case",
+    "intersects", "has_intersection", "intersects_all",
+    "length_eq", "length_gt", "length_lt",
+)
+
 TOKEN_PATTERN = re.compile(
     r"""
     \s*(?:
@@ -320,8 +332,6 @@ def compare(actual: Any, operator: str, target: Any) -> bool:
         return str(actual).lower() == str(target).lower()
     if operator in {"intersects", "has_intersection"}:
         return _intersects(actual, target)
-    if operator == "intersects_all":
-        return _contains_all(actual, target)
     if operator == "intersects_all":
         return _contains_all(actual, target)
     if operator == "length_eq":

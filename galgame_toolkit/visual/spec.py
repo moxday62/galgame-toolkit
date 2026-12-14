@@ -71,6 +71,15 @@ class PlaneSpec:
     detail_level: str = "medium"
     meta: dict[str, Any] = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        if not 0.0 <= self.depth_band <= 1.0:
+            raise ValueError("平面深度带必须在 0~1 之间")
+        if not 0.0 <= self.haze_share <= 1.0:
+            raise ValueError("雾占比必须在 0~1 之间")
+        lo, hi = self.value_range
+        if not (0.0 <= lo <= hi <= 1.0):
+            raise ValueError("明度区间需满足 0 ≤ 下界 ≤ 上界 ≤ 1")
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "part_id": self.part_id,
@@ -173,6 +182,13 @@ class MaterialSpec:
     cast: str = "none"
     meta: dict[str, Any] = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        for name, value in (("receive", self.receive), ("gloss", self.gloss), ("reflect", self.reflect)):
+            if not 0.0 <= float(value) <= 1.0:
+                raise ValueError(f"材质光照响应 {name} 必须在 0~1 之间")
+        if any(not 0 <= int(level) <= 255 for level in self.ramp):
+            raise ValueError("材质明暗斜坡灰度必须在 0~255 之间")
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "ramp": list(self.ramp),
@@ -254,6 +270,11 @@ class MotionSpec:
     amplitude: float = 1.0
     loop_length: float = 1.0
     meta: dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for name, value in (("period", self.period), ("amplitude", self.amplitude), ("loop_length", self.loop_length)):
+            if value <= 0:
+                raise ValueError(f"运动算子 {name} 必须为正数")
 
     def to_dict(self) -> dict[str, Any]:
         return {

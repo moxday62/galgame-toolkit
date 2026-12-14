@@ -29,6 +29,21 @@ class GameConfig:
     })
     settings: dict[str, Any] = field(default_factory=dict)
 
+    def validate(self) -> list[str]:
+        """校验对话默认参数范围；返回错误列表，空列表表示合法。"""
+
+        errors: list[str] = []
+        dialogue = self.dialogue or {}
+        type_speed = dialogue.get("type_speed")
+        if type_speed is not None:
+            if isinstance(type_speed, bool) or not isinstance(type_speed, (int, float)) or type_speed < 0:
+                errors.append("打字速度不能为负")
+        history_limit = dialogue.get("history_limit")
+        if history_limit is not None:
+            if isinstance(history_limit, bool) or not isinstance(history_limit, int) or history_limit < 0:
+                errors.append("历史记录条数必须为非负整数")
+        return errors
+
     def resolve_asset(self, relative_path: str | Path) -> Path:
         path = Path(relative_path)
         if path.is_absolute():

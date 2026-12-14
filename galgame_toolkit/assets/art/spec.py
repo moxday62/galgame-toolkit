@@ -102,6 +102,19 @@ class CharacterArtSpec:
     critical_regions: list[str] = field(default_factory=lambda: ["legs", "arms", "hair"])
     meta: dict[str, Any] = field(default_factory=dict)
 
+    def validate(self) -> list[str]:
+        errors: list[str] = []
+        w, h = self.canvas
+        if w < 1 or h < 1:
+            errors.append("角色画布宽高必须为正整数")
+        ratio = self.border_rule.max_border_ratio
+        if not 0.0 <= ratio <= 1.0:
+            errors.append("边框最大占比必须在 0~1 之间")
+        if self.border_rule.keep_body_margin < 0:
+            errors.append("身体保留边距不能为负")
+        errors.extend(self.crop_frame.validate())
+        return errors
+
     def get_portrait(self, expression: str, outfit: str | None = None) -> str | None:
         if outfit:
             for outfit_item in self.outfits:
@@ -127,6 +140,13 @@ class BackgroundArtSpec:
     overlay_color: str | None = None
     canvas: tuple[int, int] = (1280, 720)
     meta: dict[str, Any] = field(default_factory=dict)
+
+    def validate(self) -> list[str]:
+        errors: list[str] = []
+        w, h = self.canvas
+        if w < 1 or h < 1:
+            errors.append("背景画布宽高必须为正整数")
+        return errors
 
 
 @dataclass

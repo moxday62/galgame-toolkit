@@ -6,7 +6,11 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..common.errors import DuplicateNodeError, NodeNotFoundError
-from ..core.expression import evaluate_expression, extract_variable_keys
+from ..core.expression import (
+    VALID_CONDITION_OPERATORS,
+    evaluate_expression,
+    extract_variable_keys,
+)
 from ..core.router import BranchRouter
 from ..core.story import StoryNode, StoryScript
 
@@ -215,6 +219,9 @@ class ScriptValidator:
                 report.add_error(f"节点 {node_id} 的变量条件缺少 key 字段")
             if "value" not in condition:
                 report.add_error(f"节点 {node_id} 的变量条件缺少 value 字段")
+            operator = condition.get("operator", "==")
+            if operator not in VALID_CONDITION_OPERATORS:
+                report.add_error(f"节点 {node_id} 的变量条件比较符不合法: {operator}")
             return
 
         if kind in self.VALUELESS_CONDITION_TYPES:

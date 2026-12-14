@@ -38,7 +38,7 @@ class CharacterLayer:
             position=position,
             expression=expression,
             outfit=outfit,
-            transparency=transparency,
+            transparency=max(0, min(100, transparency)),
             extra=extra,
         )
         self.characters[character_id] = state

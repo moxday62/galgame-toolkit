@@ -1,6 +1,6 @@
 # Galgame Python 工具库
 
-一个面向 AI 剧情生成与视觉小说开发的 Python 函数库，覆盖剧情节点、分支选项、变量好感度、条件标签、存档回滚、对话回顾、资源注册、演出指令、设置项、插件扩展、基础输入交互和素材探测。当前版本：`0.15.7`。
+一个面向 AI 剧情生成与视觉小说开发的 Python 函数库，覆盖剧情节点、分支选项、变量好感度、条件标签、存档回滚、对话回顾、资源注册、演出指令、设置项、插件扩展、基础输入交互和素材探测。当前版本：`0.15.8`。
 
 > ## ⚠️ 实验原型 · 未经过严谨测试（请先阅读）
 >
@@ -345,21 +345,21 @@ frame = engine.next()
 
 ### 2. Assets：资源层
 
-- `CharacterLayer`：多角色站位、表情、服装、透明度。
-- `BackgroundLayer`：背景图与遮罩状态。
+- `CharacterLayer`：多角色站位、表情、服装、透明度；透明度在入口夹取到 `0~100`，越上/下界分别落到 100/0。
+- `BackgroundLayer`：背景图与遮罩状态；透明度同样夹取到 `0~100`。
 - `CGLayer`：剧情节点插入的整幅 CG，独立于背景和角色立绘图层。
 - `EffectManager`：淡入淡出、震动、闪光、镜头位置/缩放/旋转与节点效果队列。
 - `AudioManager`：BGM、SE、语音播放接口。
 - `AudioArtSpec`：音频资产元数据。`kind` 取 `bgm` / `voice` / `se` / `ambient`；`volume` 限定 0~1，`duration` 非负，非法类型与越界值在 `validate()` 中报错。
 - `ResourceBundle`：聚合角色、背景、CG、音频注册表。
-- 美术规格：角色表情差分、服装差分、背景光影、画布尺寸、色板与元数据。
+- 美术规格：角色表情差分、服装差分、背景光影、画布尺寸、色板与元数据；`CharacterArtSpec` / `BackgroundArtSpec` 的画布宽高须为正整数，边框最大占比在 `0~1`、身体保留边距非负，越界项经 `validate()` 报告。
 - 素材管线：目录规范、缺失素材检查、SVG 占位图生成。
 - 像素化后处理（`assets.art.pixelize`，可选 `image` 依赖）：裁底边、BOX 降采样、白底按亮度渐隐成透明、可选锁定色板最近色量化；纯本地变换，不依赖 ComfyUI 服务或在线模型，色板由调用方传入，工具库不内置项目专属配色；尺寸为正整数、底部裁切比例在 `[0,1)`、白底阈值在 `[0,255]`，越界参数在入口即抛 `ValueError`。
 - `manifest`：从 JSON 清单加载资源包。
 
 ### 3. Script Tools：脚本质量工具
 
-- `ScriptValidator`：检查节点 ID、跳转目标、选项结构、条件字段。
+- `ScriptValidator`：检查节点 ID、跳转目标、选项结构、条件字段；变量条件的比较符需落在白名单（比较/包含/类型/区间/字符串/集合/长度类），拼写错误的比较符提前报错。
 - `ScriptAnalyzer`：分析结局节点、死节点、不可达节点。
 - `SaveIndex`：多存档槽位索引。
 
@@ -402,7 +402,7 @@ resources = collect_script_resources(script)
 
 ### 5. Common：横切基础设施
 
-- `GameConfig`：标题、资源根目录、存档目录、对话参数、结局阈值。
+- `GameConfig`：标题、资源根目录、存档目录、对话参数、结局阈值；`validate()` 校验打字速度非负、历史记录条数为非负整数，返回错误列表，空列表即合法。
 - 统一异常体系：脚本错误、节点缺失、选项错误、资源错误、存档错误、引擎状态错误。
 - `EnginePlugin`：自动存档、成就、埋点、外部桥接等扩展基类。
 
@@ -998,7 +998,7 @@ print(report.ok, report.missing_images, report.missing_audio)
 
 对照开源项目 PixelCore 的方法论，把画面/角色表拆解口径结构化为纯 Python 数据模型与离线度量，不内置 WebGL2 着色器：
 
-- **六族要素**：`PlaneSpec`（深度平面/视差/雾占比/细节层级）、`ShapeSpec`（轮廓/边缘/重复配方）、`FormSpec`（形体/法线/深度偏移/u-v）、`MaterialSpec`（斜坡/重复单元/光照响应/投影）、`LightSpec`（主光/补光/灯体/投影/雾/反射/光泽/透光/辉光）、`MotionSpec`（部件/算子/驱动/周期/振幅/循环长度），汇总为 `FrameSpec`，可 `to_dict / from_dict` 往返；角色表用 `views / cells / parts / loops` 口径。
+- **六族要素**：`PlaneSpec`（深度平面/视差/雾占比/细节层级）、`ShapeSpec`（轮廓/边缘/重复配方）、`FormSpec`（形体/法线/深度偏移/u-v）、`MaterialSpec`（斜坡/重复单元/光照响应/投影）、`LightSpec`（主光/补光/灯体/投影/雾/反射/光泽/透光/辉光）、`MotionSpec`（部件/算子/驱动/周期/振幅/循环长度），汇总为 `FrameSpec`，可 `to_dict / from_dict` 往返；角色表用 `views / cells / parts / loops` 口径。规格内数值范围在构造时校验：平面深度带/雾占比与明度区间满足 `0 ≤ 下界 ≤ 上界 ≤ 1`，材质光照响应 `0~1`、斜坡灰度 `0~255`，运动周期/振幅/循环长度为正；越界抛 `ValueError`。
 - **QA 通道注册表**：`QA_VIEWS` 登记 final/prelut/albedo/normal/depth/emissive/light/occluder/material/shadow/occlusion/fog/bloom 共 13 通道，各标注要素族与检查项；`FAMILY_VIEWS` 给出族→通道归属。
 - **离线度量**：`isolated_pixel_share`（孤立像素占比，上限 1%）、`unique_color_count`（色数，调色板上限 256）、`palette_within_budget`；`frames_reproducible` 校验同 seed/同 t 采样字节一致。`check_isolated_pixels` / `check_palette_budget` 把度量结果对照阈值直接给出 `CheckResult`（度量 → 阈值 → 结论）。阈值常量集中在 `galgame_toolkit.visual.checks`，工程层可按题材覆盖。
 - **业务链路接入**：高层入口 `toolbox.assess_image_quality(image_path, palette_budget=...)` 把上述离线度量接到本地图片 QA，对应 CLI `visual-check`；normal/depth/light 等多 pass 通道仍需渲染后端产出，本层只做离线口径与已有位图度量。
