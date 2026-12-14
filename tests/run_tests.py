@@ -3580,6 +3580,30 @@ def test_probe_module_does_not_bind_rig_at_import() -> None:
     assert_true("from ..rig" not in module_head, "probe 模块级不应静态绑定 rig 仓库，应在方法内惰性加载")
 
 
+def test_rig_package_lazy_exports_resolve() -> None:
+    import galgame_toolkit.rig as rig
+
+    assert_true(hasattr(rig, "_LAZY"), "rig 包应保留惰性符号映射")
+    for name in rig.__all__:
+        assert_true(getattr(rig, name) is not None, f"rig 导出 {name} 应可惰性解析")
+
+    raised = False
+    try:
+        rig.__getattr__("does_not_exist")
+    except AttributeError:
+        raised = True
+    assert_true(raised, "访问 rig 未知名应抛 AttributeError")
+
+
+def test_rig_package_does_not_eager_import_submodules() -> None:
+    import inspect
+
+    import galgame_toolkit.rig as rig_mod
+
+    module_head = inspect.getsource(rig_mod).split("def __getattr__", 1)[0]
+    assert_true("from ." not in module_head, "rig 包级不应静态聚合各子模块，应按需惰性加载")
+
+
 def test_comfy_probe_validates_offline_and_workflow_nodes() -> None:
     offline_probe = ComfyUIProbe(base_url="http://127.0.0.1:59999", timeout=1)
     offline = offline_probe.probe()
@@ -4044,6 +4068,8 @@ def main() -> None:
         test_package_root_lazy_exports_assembly_layer,
         test_catalog_ports_are_structured,
         test_probe_module_does_not_bind_rig_at_import,
+        test_rig_package_lazy_exports_resolve,
+        test_rig_package_does_not_eager_import_submodules,
         test_vision_adapters_classify_sources_and_backends,
         test_large_model_matting_backend_reports_endpoint_status,
         test_null_matting_backend_reports_body_risk,
