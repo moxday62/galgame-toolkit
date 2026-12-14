@@ -1200,6 +1200,27 @@ def test_motion_clip_validate_time_order() -> None:
     assert_true(any("不能为负" in e for e in neg_errors), "负帧时间应被报告")
 
 
+def test_motion_keyframe_opacity_and_scale_range() -> None:
+    bad_opacity = MotionClip("op", "透明度", frames=[MotionKeyframe(0.0, opacity=120)])
+    assert_true(any("透明度" in e for e in bad_opacity.validate()), "越界透明度应报错")
+
+    bad_scale = MotionClip("sc", "缩放", frames=[MotionKeyframe(0.0, scale=(0.0, 1.0))])
+    assert_true(any("缩放" in e for e in bad_scale.validate()), "非正缩放分量应报错")
+
+    ok = MotionClip("ok", "正常", frames=[MotionKeyframe(0.0, opacity=80, scale=(1.0, 1.2))])
+    assert_true(ok.validate() == [], "合法透明度与缩放不应报错")
+
+
+def test_rig_motion_frame_references_existing_part() -> None:
+    head = RigPart(part_id="head", name="头部", part_kind="head")
+    frame = MotionKeyframe(0.0, part_id="missing")
+    motion = MotionClip(motion_id="look", label="视线", frames=[frame])
+    rig = CharacterRig(character_id="luna", parts=[head], animations={"look": motion.to_dict()})
+
+    errors = RigProjectRepository().validate(rig)
+    assert_true(any("部件不存在" in e for e in errors), "关键帧引用缺失部件应被报告")
+
+
 def test_rig_project_validates_parts_and_motion() -> None:
     head = RigPart(part_id="head", name="头部", part_kind="head", image_path="characters/luna/head.png")
     body = RigPart(part_id="body", name="身体", part_kind="body", parent_id="head")
@@ -2679,6 +2700,37 @@ def test_generate_request_validates_ranges_and_enum() -> None:
     assert_true(edge.validate() == [], "0~1 边界值应合法")
 
 
+def test_generate_request_pairwise_dependencies() -> None:
+    from galgame_toolkit.assets import GenerateRequest
+
+    only_name = GenerateRequest(prompt="cn", controlnet_name="line.safetensors")
+    assert_true(any("控制参考图" in e for e in only_name.validate()), "只给 ControlNet 模型名应缺控制图")
+
+    only_image = GenerateRequest(prompt="cn", controlnet_image="line.png")
+    assert_true(any("模型名" in e for e in only_image.validate()), "只给 ControlNet 控制图应缺模型名")
+
+    ipa_missing = GenerateRequest(
+        prompt="ipa",
+        ipadapter_refs=({"role": "char", "path": "ref.png", "weight": 0.8},),
+    )
+    assert_true(any("IPAdapter" in e for e in ipa_missing.validate()), "IPAdapter 参考缺模型/CLIP Vision 应报错")
+
+    inpaint_missing = GenerateRequest(prompt="inpaint", mask_image="mask.png")
+    assert_true(any("底图参考图" in e for e in inpaint_missing.validate()), "Inpaint 蒙版缺底图应报错")
+
+    complete = GenerateRequest(
+        prompt="齐全",
+        controlnet_name="line.safetensors",
+        controlnet_image="line.png",
+        ipadapter_refs=({"role": "char", "path": "ref.png", "weight": 0.8},),
+        ipadapter_model="ipa.safetensors",
+        clip_vision="clip_v.safetensors",
+        mask_image="mask.png",
+        reference_images=("base.png",),
+    )
+    assert_true(complete.validate() == [], "成对依赖齐全时不应报错")
+
+
 def test_generator_backend_rejects_invalid_request() -> None:
     from galgame_toolkit.assets import GenerateRequest
     from galgame_toolkit.assets.art.comfy_generator import ComfyUIGeneratorBackend
@@ -3748,6 +3800,8 @@ def main() -> None:
         test_main_menu_navigates_entries,
         test_settings_round_trip_preserves_ui_paths,
         test_motion_clip_validate_time_order,
+        test_motion_keyframe_opacity_and_scale_range,
+        test_rig_motion_frame_references_existing_part,
         test_rig_project_validates_parts_and_motion,
         test_rig_pose_evaluator_interpolates_and_accumulates,
         test_motion_player_loops_stops_and_rejects_unknown,
@@ -3779,6 +3833,7 @@ def main() -> None:
         test_script_overview_lists_endings_variables_and_references,
         test_resource_bundle_describe_and_art_specs,
         test_generate_request_validates_ranges_and_enum,
+        test_generate_request_pairwise_dependencies,
         test_generator_backend_rejects_invalid_request,
         test_default_factories_build_standalone_objects,
         test_resource_resolver_maps_registered_assets,

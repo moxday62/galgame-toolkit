@@ -142,6 +142,19 @@ class GenerateRequest:
         if mode not in VALID_CONTROLNET_MODES:
             errors.append(f"未知 ControlNet 模式: {self.controlnet_mode}")
 
+        # 成对依赖：可选节点两侧必须同时提供，单边配置属于矛盾。
+        if bool(self.controlnet_name) != bool(self.controlnet_image):
+            if not self.controlnet_name:
+                errors.append("ControlNet 缺少模型名（已给控制参考图）")
+            else:
+                errors.append("ControlNet 缺少控制参考图（已给模型名）")
+
+        if self.ipadapter_refs and (not self.ipadapter_model or not self.clip_vision):
+            errors.append("IPAdapter 参考缺少模型权重或 CLIP Vision 权重")
+
+        if self.mask_image and not self.reference_images:
+            errors.append("Inpaint 蒙版缺少底图参考图")
+
         return errors
 
 

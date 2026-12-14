@@ -92,6 +92,10 @@ class MotionClip:
                     errors.append(f"关键帧 {index} 时间逆序（{prev_time}s → {frame.time}s）")
                 elif frame.time == prev_time:
                     errors.append(f"关键帧 {index - 1} 与 {index} 时间相同（{frame.time}s）")
+            if not 0 <= frame.opacity <= 100:
+                errors.append(f"关键帧 {index} 透明度必须在 0~100")
+            if len(frame.scale) != 2 or any(not value > 0 for value in frame.scale):
+                errors.append(f"关键帧 {index} 缩放分量必须为正数")
             prev_time = frame.time
             errors.extend([f"动作 {self.motion_id}: {item}" for item in frame.face.validate()])
         return errors

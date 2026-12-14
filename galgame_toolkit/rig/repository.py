@@ -78,6 +78,11 @@ class RigProjectRepository:
             if isinstance(motion, dict):
                 clip = MotionClip.from_dict(motion)
                 errors.extend(clip.validate())
+            else:
+                clip = motion
+            for frame in clip.frames:
+                if frame.part_id is not None and frame.part_id not in part_ids:
+                    errors.append(f"动作 {clip.motion_id} 关键帧引用的部件不存在: {frame.part_id}")
         return errors
 
     def validate_warnings(self, rig: CharacterRig) -> list[str]:

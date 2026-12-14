@@ -1,6 +1,6 @@
 # Galgame Python 工具库
 
-一个面向 AI 剧情生成与视觉小说开发的 Python 函数库，覆盖剧情节点、分支选项、变量好感度、条件标签、存档回滚、对话回顾、资源注册、演出指令、设置项、插件扩展、基础输入交互和素材探测。当前版本：`0.15.5`。
+一个面向 AI 剧情生成与视觉小说开发的 Python 函数库，覆盖剧情节点、分支选项、变量好感度、条件标签、存档回滚、对话回顾、资源注册、演出指令、设置项、插件扩展、基础输入交互和素材探测。当前版本：`0.15.6`。
 
 > ## ⚠️ 实验原型 · 未经过严谨测试（请先阅读）
 >
@@ -184,7 +184,7 @@ errors = validate_comfy_workflow(workflow)
 | `nano_banana` | 在线图像生成后端（Nano Banana / Gemini Flash Image）：按提示词出立绘、差分、背景、CG 等位图；可携带本地参考图做多模态图生图/角色一致性，HTTP 接口可换端点/模型；LoRA/ControlNet/Inpaint/Upscale 节点链不透传到在线后端 | 接口、凭证读取与诚实降级已落地；未在内网实测真实采样，参考图字段以官方文档为准 |
 | `procedural` | 程序化 / Web 后端**契约占位**：经适配器对接外部程序化引擎（像素游戏/动画/角色表类）后，才按帧规格与通道视图渲染；当前未接入可运行引擎，不产出图片。实时光照、多 pass 通道、分层视差等由引擎侧完成。工具库不内置 WebGL2 引擎，引擎进程/浏览器细节封闭在适配器内 | 后端契约、`ping` 探测与分级降级占位已落地；跨进程引擎对接为后续集成项，未接入时返回失败与明确原因，不伪装出图 |
 
-`GenerateRequest` 字段：`prompt`、`negative_prompt`、`seed`（None 由后端自取）、`width/height`、`steps`、`cfg`、`sampler`、`scheduler`、`checkpoint`、`lora`（LoRA 名）、`lora_strength_model`/`lora_strength_clip`（LoRA 双强度）、`vae_name`（可选独立 VAE 覆盖，缺省取 checkpoint 自带 VAE）、`controlnet_name`/`controlnet_image`/`controlnet_strength`/`controlnet_mode`（ControlNet 模型、控制参考图、强度、模式）、`ipadapter_refs`（IPAdapter 视觉参考列表，每项 `role`=char/outfit/style、`path`、`weight`、`weight_type`、`end_at`）、`ipadapter_model`/`clip_vision`（IPAdapter 与 CLIP Vision 权重名）、`mask_image`/`inpaint_grow_mask`（Inpaint 蒙版与膨胀像素）、`hires_enabled`/`hires_steps`/`hires_denoise`/`hires_scale_by`/`hires_method`（Hires 二段细化开关与参数）、`upscale_model`/`upscale_scale`（放大模型与倍数）、`reference_images`（本地参考图路径列表，走 img2img 重绘通道，与 IPAdapter 视觉通道独立）、`image_strength`（denoise 重绘强度 0~1，越大越偏离参考图）、`meta`。后端不可用、缺节点、模型不可用、超时或下载失败时，`GenerateResult.success=False` 并给出明确 `warnings`，不伪装成已出图。参考图路径本地不存在时，ComfyUI 后端降级为文生图并告警；Nano Banana 后端忽略缺失参考图并在警告中列出。可选节点所需模型未在本机对应目录时，服务端会报缺模型错误，由调用方补模型，工具库不随包携带权重。`GenerateRequest.validate()` 校验提示词非空、宽高/步数/放大倍数为正、重绘/控制强度在 0~1、LoRA 强度与蒙版膨胀非负、ControlNet 模式属于 balanced/prompt/negative；非法请求在各后端入口即拦截，返回 `success=False` 与校验错误，不提交到服务端。
+`GenerateRequest` 字段：`prompt`、`negative_prompt`、`seed`（None 由后端自取）、`width/height`、`steps`、`cfg`、`sampler`、`scheduler`、`checkpoint`、`lora`（LoRA 名）、`lora_strength_model`/`lora_strength_clip`（LoRA 双强度）、`vae_name`（可选独立 VAE 覆盖，缺省取 checkpoint 自带 VAE）、`controlnet_name`/`controlnet_image`/`controlnet_strength`/`controlnet_mode`（ControlNet 模型、控制参考图、强度、模式）、`ipadapter_refs`（IPAdapter 视觉参考列表，每项 `role`=char/outfit/style、`path`、`weight`、`weight_type`、`end_at`）、`ipadapter_model`/`clip_vision`（IPAdapter 与 CLIP Vision 权重名）、`mask_image`/`inpaint_grow_mask`（Inpaint 蒙版与膨胀像素）、`hires_enabled`/`hires_steps`/`hires_denoise`/`hires_scale_by`/`hires_method`（Hires 二段细化开关与参数）、`upscale_model`/`upscale_scale`（放大模型与倍数）、`reference_images`（本地参考图路径列表，走 img2img 重绘通道，与 IPAdapter 视觉通道独立）、`image_strength`（denoise 重绘强度 0~1，越大越偏离参考图）、`meta`。后端不可用、缺节点、模型不可用、超时或下载失败时，`GenerateResult.success=False` 并给出明确 `warnings`，不伪装成已出图。参考图路径本地不存在时，ComfyUI 后端降级为文生图并告警；Nano Banana 后端忽略缺失参考图并在警告中列出。可选节点所需模型未在本机对应目录时，服务端会报缺模型错误，由调用方补模型，工具库不随包携带权重。`GenerateRequest.validate()` 校验提示词非空、宽高/步数/放大倍数为正、重绘/控制强度在 0~1、LoRA 强度与蒙版膨胀非负、ControlNet 模式属于 balanced/prompt/negative；成对依赖需同时提供：ControlNet 模型名与控制参考图、IPAdapter 参考与模型/CLIP Vision 权重、Inpaint 蒙版与底图参考图，单边配置即报错；非法请求在各后端入口即拦截，返回 `success=False` 与校验错误，不提交到服务端。
 
 ### CLI
 
@@ -1049,7 +1049,7 @@ assert report.passed
 - 图片缓存：按路径记录素材存在性、缺失状态和后端图片对象；
 - 角色绑定：部件层级、网格、面部动作、表情预设、动作片段；姿态求值沿父子层级累积位置/旋转/缩放/透明度，并对关键帧做线性插值；动作播放器维护时钟、循环/回绕与动作切换；运行时状态量含头部位姿、视线、眉眼、嘴型、腮红、耳尾与呼吸，配 7 套表情标定、13 段弹簧标定、单次/循环动作曲线、字段速率表逼近、idle/thinking 漂移与身体跟随。
 - 后端抽象：静态差分后端与纯 Python Rig2D 部件骨骼后端已接入，Live2D、Spine、DragonBones 等原生后端可独立替换。
-- 绑定工程校验：检查部件父子关系、网格、面部动作参数（嘴型与眉毛标签枚举、开合/视线等数值限幅）、关键帧、关联差分层、归一化包围盒与锚点范围；动作片段没有关键帧记入非阻断告警（`validate_warnings`，待补帧），不阻断工程校验；CLI `rig` 命令输出 `ok/errors/project`；`rig-extract` 从分层 sheet 提取部件并生成清单。
+- 绑定工程校验：检查部件父子关系、网格、面部动作参数（嘴型与眉毛标签枚举、开合/视线等数值限幅）、关键帧（时间序、透明度 0~100、缩放分量为正、`part_id` 引用部件存在）、关联差分层、归一化包围盒与锚点范围；动作片段没有关键帧记入非阻断告警（`validate_warnings`，待补帧），不阻断工程校验；CLI `rig` 命令输出 `ok/errors/project`；`rig-extract` 从分层 sheet 提取部件并生成清单。
 - 后端适配表：CLI `backends` 可查看热门与补充角色后端的成熟度、依赖、渲染要求、适用场景和风险。
 - 脚本概览：CLI `overview` 汇总节点、结局、变量、条件、资源引用、类型冲突、恒真/恒假和不可能比较；`variables` 输出变量读写与类型混用；`conditions` 输出条件规则与剧情语义分类；`consistency` 交叉检查脚本引用、Manifest 登记项和本地素材文件。
 
