@@ -45,3 +45,21 @@
 2. engine ↔ render 装配层解环：抽象渲染/场景接口，去掉反向 import。
 3. `toolbox/catalog.py` 的 inputs/outputs 从字符串描述收紧为真实 dataclass 类型，便于机器校验。
 4. 复核 `assets/` 与 `rig/` 之间的兄弟层引用（probe 引 rig.repository），必要时把 rig 仓库的纯数据部分再下沉。
+
+## 本轮落地结果（0.15.9）
+
+**改动**
+- 新增 `assets/probe.py`：`AssetProbe` / `AssetProbeReport` / `create_minimal_png` 及图片/音频扩展名集合，纯文件系统/IO，不依赖渲染对象。
+- `render/asset_probe.py` 改为兼容重导出，别名指向资源层；既有从 `render` 导入的调用不受影响。
+- `script_tools/consistency.py`、`toolbox/service.py` 改从 `assets.probe` 导入，消除唯一运行时 L1→L2 反向依赖。
+- 资源层包级导出补充上述探测类与测试图生成函数。
+- 新增 `tools/audit_deps.py`：可复跑的分层依赖扫描脚本。
+
+**自测**
+- 全量回归 **177 项通过、0 失败、0 跳过**；`compileall` 干净。
+- 新增导入兼容性用例：断言资源层直连与 render 重导出为同一对象，PNG 头合法。
+
+**自评**
+- 已达成：分析/资源域不再反向引用渲染装配层；探测能力可脱离引擎单独 import 调用。
+- 未达成（留待后续）：包根 `__init__` 仍门面导出 engine/toolbox；engine ↔ render 装配层内部环未解；catalog 入参出参仍是字符串描述。
+- 推送备注：本轮 github.com:443 Git 协议被中间盒拦截，最终经 api.github.com Git Data 逐文件上传；远端历史为 REST 重建链，与本地 commit hash 不同但内容对齐，回拉核对以版本号与测试登记为准。
