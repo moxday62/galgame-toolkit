@@ -12,6 +12,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+VALID_CONTROLNET_MODES = {"balanced", "prompt", "negative"}
+# 严格限制在 0~1 的强度/重绘系数。
+_CLAMPED_01_FIELDS = ("image_strength", "controlnet_strength", "hires_denoise")
+# 必须为正数的比例/尺寸/步数字段。
+_POSITIVE_FIELDS = ("width", "height", "steps", "upscale_scale", "hires_scale_by")
+
 
 @dataclass(frozen=True)
 class GenerateRequest:
@@ -107,6 +113,37 @@ class GenerateRequest:
             "meta": dict(self.meta),
         }
 
+    def validate(self) -> list[str]:
+        """校验请求字段范围与枚举；返回错误列表，空列表表示合法。"""
+
+        errors: list[str] = []
+        if not str(self.prompt or "").strip():
+            errors.append("绘图提示词不能为空")
+
+        for name in _POSITIVE_FIELDS:
+            if getattr(self, name) <= 0:
+                errors.append(f"参数 {name} 必须为正数")
+
+        if self.hires_enabled and self.hires_steps < 1:
+            errors.append("二段细化步数不能小于 1")
+        if self.cfg < 0:
+            errors.append("CFG 权重不能为负")
+        if self.lora_strength_model < 0 or self.lora_strength_clip < 0:
+            errors.append("LoRA 强度不能为负")
+        if self.inpaint_grow_mask < 0:
+            errors.append("蒙版膨胀像素不能为负")
+
+        for name in _CLAMPED_01_FIELDS:
+            value = getattr(self, name)
+            if not (0.0 <= float(value) <= 1.0):
+                errors.append(f"参数 {name} 须在 0~1 之间，当前 {value}")
+
+        mode = str(self.controlnet_mode or "").strip().lower()
+        if mode not in VALID_CONTROLNET_MODES:
+            errors.append(f"未知 ControlNet 模式: {self.controlnet_mode}")
+
+        return errors
+
 
 @dataclass(frozen=True)
 class GenerateResult:
@@ -146,6 +183,18 @@ class ImageGeneratorBackend:
         """探测后端是否可用。默认不访问外部服务。"""
 
         return False
+
+    def _validation_failure(self, request: GenerateRequest, errors: list[str]) -> GenerateResult:
+        """构造校验未通过的结果；非法请求不提交到任何后端。"""
+
+        return GenerateResult(
+            output_path=None,
+            backend_key=self.key,
+            success=False,
+            prompt=request.prompt,
+            warnings=errors,
+            meta={"reachable": False, "pixel_generated": False, "reason": "validation_errors"},
+        )
 
 
 class NullImageGeneratorBackend(ImageGeneratorBackend):

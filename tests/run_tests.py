@@ -2611,6 +2611,47 @@ def test_generate_request_carries_reference_images() -> None:
     assert_true(data["image_strength"] == 0.5, "序列化应保留重绘强度")
 
 
+def test_generate_request_validates_ranges_and_enum() -> None:
+    from galgame_toolkit.assets import GenerateRequest
+
+    good = GenerateRequest(prompt="立绘")
+    assert_true(good.validate() == [], "默认合法请求不应报错")
+
+    empty = GenerateRequest(prompt="   ")
+    assert_true(any("提示词" in e for e in empty.validate()), "空提示词应报错")
+
+    bad = GenerateRequest(
+        prompt="非法请求",
+        width=0,
+        height=-4,
+        steps=0,
+        cfg=-1,
+        image_strength=1.3,
+        controlnet_strength=-0.2,
+        upscale_scale=0,
+        controlnet_mode="unknown",
+    )
+    errors = bad.validate()
+    joined = " | ".join(errors)
+    for token in ("width", "height", "steps", "CFG", "image_strength", "controlnet_strength", "upscale_scale", "ControlNet 模式"):
+        assert_true(token in joined, f"错误应覆盖 {token}: {joined}")
+
+    edge = GenerateRequest(prompt="边界", image_strength=0.0, controlnet_strength=1.0, hires_denoise=0.5)
+    assert_true(edge.validate() == [], "0~1 边界值应合法")
+
+
+def test_generator_backend_rejects_invalid_request() -> None:
+    from galgame_toolkit.assets import GenerateRequest
+    from galgame_toolkit.assets.art.comfy_generator import ComfyUIGeneratorBackend
+
+    backend = ComfyUIGeneratorBackend(base_url="http://127.0.0.1:9")
+    request = GenerateRequest(prompt="", width=0, image_strength=1.3)
+    result = backend.generate(request, "tests/generator_test")
+    assert_true(result.success is False, "非法请求不应成功")
+    assert_true(result.warnings, "失败结果应带回校验错误")
+    assert_true(result.meta.get("reason") == "validation_errors", "失败原因应标记为校验错误")
+
+
 def test_comfy_img2img_workflow_loads_reference_and_encodes() -> None:
     from galgame_toolkit.assets import ComfyUIProbe
 
@@ -3695,6 +3736,8 @@ def main() -> None:
         test_engine_snapshot_restores_state_and_settings,
         test_script_overview_lists_endings_variables_and_references,
         test_resource_bundle_describe_and_art_specs,
+        test_generate_request_validates_ranges_and_enum,
+        test_generator_backend_rejects_invalid_request,
         test_default_factories_build_standalone_objects,
         test_resource_resolver_maps_registered_assets,
         test_cli_validate_and_probe_commands,

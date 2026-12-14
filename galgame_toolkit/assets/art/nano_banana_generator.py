@@ -136,6 +136,9 @@ class NanoBananaGeneratorBackend(ImageGeneratorBackend):
         return self._has_credentials()
 
     def generate(self, request: GenerateRequest, output_dir: str | Path) -> GenerateResult:
+        errors = request.validate()
+        if errors:
+            return self._validation_failure(request, errors)
         reference_files = [str(Path(p)) for p in request.reference_images if Path(p).exists()]
         missing = [str(Path(p)) for p in request.reference_images if not Path(p).exists()]
 

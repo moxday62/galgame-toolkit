@@ -49,6 +49,9 @@ class ComfyUIGeneratorBackend(ImageGeneratorBackend):
 
     def generate(self, request: GenerateRequest, output_dir: str | Path) -> GenerateResult:
         warnings: list[str] = []
+        errors = request.validate()
+        if errors:
+            return self._validation_failure(request, errors)
         if not self.ping():
             return GenerateResult(
                 output_path=None,

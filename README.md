@@ -1,6 +1,6 @@
 # Galgame Python 工具库
 
-一个面向 AI 剧情生成与视觉小说开发的 Python 函数库，覆盖剧情节点、分支选项、变量好感度、条件标签、存档回滚、对话回顾、资源注册、演出指令、设置项、插件扩展、基础输入交互和素材探测。当前版本：`0.15.3`。
+一个面向 AI 剧情生成与视觉小说开发的 Python 函数库，覆盖剧情节点、分支选项、变量好感度、条件标签、存档回滚、对话回顾、资源注册、演出指令、设置项、插件扩展、基础输入交互和素材探测。当前版本：`0.15.4`。
 
 > ## ⚠️ 实验原型 · 未经过严谨测试（请先阅读）
 >
@@ -184,7 +184,7 @@ errors = validate_comfy_workflow(workflow)
 | `nano_banana` | 在线图像生成后端（Nano Banana / Gemini Flash Image）：按提示词出立绘、差分、背景、CG 等位图；可携带本地参考图做多模态图生图/角色一致性，HTTP 接口可换端点/模型；LoRA/ControlNet/Inpaint/Upscale 节点链不透传到在线后端 | 接口、凭证读取与诚实降级已落地；未在内网实测真实采样，参考图字段以官方文档为准 |
 | `procedural` | 程序化 / Web 后端**契约占位**：经适配器对接外部程序化引擎（像素游戏/动画/角色表类）后，才按帧规格与通道视图渲染；当前未接入可运行引擎，不产出图片。实时光照、多 pass 通道、分层视差等由引擎侧完成。工具库不内置 WebGL2 引擎，引擎进程/浏览器细节封闭在适配器内 | 后端契约、`ping` 探测与分级降级占位已落地；跨进程引擎对接为后续集成项，未接入时返回失败与明确原因，不伪装出图 |
 
-`GenerateRequest` 字段：`prompt`、`negative_prompt`、`seed`（None 由后端自取）、`width/height`、`steps`、`cfg`、`sampler`、`scheduler`、`checkpoint`、`lora`（LoRA 名）、`lora_strength_model`/`lora_strength_clip`（LoRA 双强度）、`vae_name`（可选独立 VAE 覆盖，缺省取 checkpoint 自带 VAE）、`controlnet_name`/`controlnet_image`/`controlnet_strength`/`controlnet_mode`（ControlNet 模型、控制参考图、强度、模式）、`ipadapter_refs`（IPAdapter 视觉参考列表，每项 `role`=char/outfit/style、`path`、`weight`、`weight_type`、`end_at`）、`ipadapter_model`/`clip_vision`（IPAdapter 与 CLIP Vision 权重名）、`mask_image`/`inpaint_grow_mask`（Inpaint 蒙版与膨胀像素）、`hires_enabled`/`hires_steps`/`hires_denoise`/`hires_scale_by`/`hires_method`（Hires 二段细化开关与参数）、`upscale_model`/`upscale_scale`（放大模型与倍数）、`reference_images`（本地参考图路径列表，走 img2img 重绘通道，与 IPAdapter 视觉通道独立）、`image_strength`（denoise 重绘强度 0~1，越大越偏离参考图）、`meta`。后端不可用、缺节点、模型不可用、超时或下载失败时，`GenerateResult.success=False` 并给出明确 `warnings`，不伪装成已出图。参考图路径本地不存在时，ComfyUI 后端降级为文生图并告警；Nano Banana 后端忽略缺失参考图并在警告中列出。可选节点所需模型未在本机对应目录时，服务端会报缺模型错误，由调用方补模型，工具库不随包携带权重。
+`GenerateRequest` 字段：`prompt`、`negative_prompt`、`seed`（None 由后端自取）、`width/height`、`steps`、`cfg`、`sampler`、`scheduler`、`checkpoint`、`lora`（LoRA 名）、`lora_strength_model`/`lora_strength_clip`（LoRA 双强度）、`vae_name`（可选独立 VAE 覆盖，缺省取 checkpoint 自带 VAE）、`controlnet_name`/`controlnet_image`/`controlnet_strength`/`controlnet_mode`（ControlNet 模型、控制参考图、强度、模式）、`ipadapter_refs`（IPAdapter 视觉参考列表，每项 `role`=char/outfit/style、`path`、`weight`、`weight_type`、`end_at`）、`ipadapter_model`/`clip_vision`（IPAdapter 与 CLIP Vision 权重名）、`mask_image`/`inpaint_grow_mask`（Inpaint 蒙版与膨胀像素）、`hires_enabled`/`hires_steps`/`hires_denoise`/`hires_scale_by`/`hires_method`（Hires 二段细化开关与参数）、`upscale_model`/`upscale_scale`（放大模型与倍数）、`reference_images`（本地参考图路径列表，走 img2img 重绘通道，与 IPAdapter 视觉通道独立）、`image_strength`（denoise 重绘强度 0~1，越大越偏离参考图）、`meta`。后端不可用、缺节点、模型不可用、超时或下载失败时，`GenerateResult.success=False` 并给出明确 `warnings`，不伪装成已出图。参考图路径本地不存在时，ComfyUI 后端降级为文生图并告警；Nano Banana 后端忽略缺失参考图并在警告中列出。可选节点所需模型未在本机对应目录时，服务端会报缺模型错误，由调用方补模型，工具库不随包携带权重。`GenerateRequest.validate()` 校验提示词非空、宽高/步数/放大倍数为正、重绘/控制强度在 0~1、LoRA 强度与蒙版膨胀非负、ControlNet 模式属于 balanced/prompt/negative；非法请求在各后端入口即拦截，返回 `success=False` 与校验错误，不提交到服务端。
 
 ### CLI
 

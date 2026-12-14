@@ -77,6 +77,9 @@ class ProceduralGeneratorBackend(ImageGeneratorBackend):
         return request.meta.get("frame_spec")
 
     def generate(self, request: GenerateRequest, output_dir: str | Path) -> GenerateResult:
+        errors = request.validate()
+        if errors:
+            return self._validation_failure(request, errors)
         # 1. 未对接引擎：明确降级，不伪造出图。
         if not self.has_engine():
             return GenerateResult(
