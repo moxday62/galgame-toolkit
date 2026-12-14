@@ -3831,6 +3831,28 @@ def test_asset_probe_reports_missing_local_images() -> None:
         assert_true(local_report.invalid_images == [], "有效 PNG 不应被标记无效")
 
 
+def test_asset_probe_import_compatibility_after_sink() -> None:
+    import importlib
+
+    assets_probe = importlib.import_module("galgame_toolkit.assets.probe")
+    render_probe = importlib.import_module("galgame_toolkit.render.asset_probe")
+
+    assert_true(
+        assets_probe.AssetProbe is render_probe.AssetProbe,
+        "render 重导出应别名到资源层 AssetProbe",
+    )
+    assert_true(
+        assets_probe.AssetProbeReport is render_probe.AssetProbeReport,
+        "render 重导出应别名到资源层 AssetProbeReport",
+    )
+    assert_true(
+        assets_probe.create_minimal_png is render_probe.create_minimal_png,
+        "render 重导出应别名到 create_minimal_png",
+    )
+    png = assets_probe.create_minimal_png(4, 4)
+    assert_true(png[:8] == b"\x89PNG\r\n\x1a\n", "资源层直连生成的 PNG 头应合法")
+
+
 def main() -> None:
     tests = [
         test_variable_condition_operators_and_groups,
@@ -3975,6 +3997,7 @@ def main() -> None:
         test_toolbox_high_level_calls_work,
         test_build_render_scene_collects_rig_poses,
         test_asset_probe_reports_missing_local_images,
+        test_asset_probe_import_compatibility_after_sink,
         test_tool_catalog_groups_shared_pipelines_and_cli_mapping,
         test_vision_adapters_classify_sources_and_backends,
         test_large_model_matting_backend_reports_endpoint_status,
