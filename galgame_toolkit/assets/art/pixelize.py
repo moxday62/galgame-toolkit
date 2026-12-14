@@ -75,6 +75,13 @@ def pixelize_array(
       不传则跳过量化，保留原图 RGB。
     """
 
+    if size < 1:
+        raise ValueError("像素化尺寸必须为正整数")
+    if not 0.0 <= crop_bottom < 1.0:
+        raise ValueError("底部裁切比例必须在 0~1 之间")
+    if not 0 <= threshold <= 255:
+        raise ValueError("白底阈值必须在 0~255 之间")
+
     img = image.convert("RGBA")
     w, h = img.size
 

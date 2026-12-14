@@ -50,6 +50,19 @@ class RigProjectRepository:
         if len(part_ids) != len(set(part_ids)):
             errors.append("存在重复部件 ID")
 
+        parent_of = {part.part_id: part.parent_id for part in rig.parts}
+        for part in rig.parts:
+            current = part.part_id
+            chain: list[str] = []
+            seen: set[str] = set()
+            while current is not None:
+                if current in seen:
+                    errors.append(f"部件父子关系存在循环: {' → '.join(chain + [current])}")
+                    break
+                seen.add(current)
+                chain.append(current)
+                current = parent_of.get(current)
+
         for part in rig.parts:
             if part.parent_id and part.parent_id not in part_ids:
                 errors.append(f"部件 {part.part_id} 的父部件不存在: {part.parent_id}")

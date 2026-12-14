@@ -637,6 +637,26 @@ def test_variable_dict_recognized_types_and_unknown() -> None:
     assert_true(any("tags" in e and "列表" in e for e in list_errors), "非列表赋给 list 变量应被报告")
 
 
+def test_variable_dict_default_matches_declared_type() -> None:
+    engine = GalGameEngine(build_script())
+
+    bad = VariableDictionary([
+        VariableDefinition(key="score", type="int", default="not-a-number"),
+        VariableDefinition(key="nick", type="string", default=12),
+    ])
+    errors = bad.validate(engine.state)
+    joined = " | ".join(errors)
+    assert_true("score" in joined and "默认值应为整数" in joined, "int 默认值类型不符应报错")
+    assert_true("nick" in joined and "默认值应为字符串" in joined, "string 默认值类型不符应报错")
+
+    good = VariableDictionary([
+        VariableDefinition(key="score", type="int", default=5),
+        VariableDefinition(key="nick", type="string", default="x"),
+    ])
+    good.apply_defaults(engine.state)
+    assert_true(good.validate(engine.state) == [], "类型匹配的默认值不应报错")
+
+
 def test_audio_manager_tracks_tracks_and_volume() -> None:
     audio = AudioManager(logger=lambda _: None)
     audio.play_bgm("audio/school.mp3", volume=0.8)
@@ -695,6 +715,17 @@ def test_settings_round_trip() -> None:
     restored = SettingsState.from_dict(settings.to_dict())
     assert_true(restored.auto_play is True, "自动播放设置应还原")
     assert_true(restored.bgm_volume == 0.8, "BGM 音量应还原")
+
+
+def test_settings_validates_volume_speed_and_font() -> None:
+    good = SettingsState()
+    assert_true(good.validate() == [], "默认设置不应报错")
+
+    bad = SettingsState(bgm_volume=1.5, se_volume=-0.2, text_speed=-1, dialogue_font_size=0)
+    errors = bad.validate()
+    joined = " | ".join(errors)
+    for token in ("bgm_volume", "se_volume", "文本速度", "对话框字号"):
+        assert_true(token in joined, f"错误应覆盖 {token}: {joined}")
 
 
 def test_art_spec_and_pipeline() -> None:
@@ -1239,6 +1270,12 @@ def test_rig_project_validates_parts_and_motion() -> None:
     broken_rig = CharacterRig(character_id="luna", parts=[broken_body])
     broken_errors = repository.validate(broken_rig)
     assert_true(any("父部件不存在" in error for error in broken_errors), "缺失父部件应被报告")
+
+    cycle_a = RigPart(part_id="a", name="甲", part_kind="head", parent_id="b")
+    cycle_b = RigPart(part_id="b", name="乙", part_kind="body", parent_id="a")
+    cycle_rig = CharacterRig(character_id="luna", parts=[cycle_a, cycle_b])
+    cycle_errors = repository.validate(cycle_rig)
+    assert_true(any("循环" in error for error in cycle_errors), "父子部件互指应被报告为循环")
 
     backend_registry = CharacterBackendRegistry()
     assert_true("static_sprite" in backend_registry.names(), "默认静态后端应注册")
@@ -3170,6 +3207,20 @@ def test_pixelize_parameter_matrix() -> None:
                 assert_true(right_alpha.max() < 200, f"{tag} 纯白背景应渐隐成透明")
 
 
+def test_pixelize_rejects_out_of_range_params() -> None:
+    from PIL import Image
+    from galgame_toolkit.assets.art.pixelize import pixelize_array
+
+    img = Image.new("RGBA", (16, 16), (255, 255, 255, 255))
+    for kwargs in ({"size": 0}, {"size": 8, "crop_bottom": 1.2}, {"size": 8, "threshold": 300}):
+        try:
+            pixelize_array(img, **kwargs)
+            raised = False
+        except ValueError:
+            raised = True
+        assert_true(raised, f"越界参数应报错: {kwargs}")
+
+
 def test_pixelize_missing_source_fails_plainly() -> None:
     if skip_if_missing_image(__name__):
         return
@@ -3741,6 +3792,7 @@ def main() -> None:
         test_generate_request_serializes_ipadapter_and_hires,
         test_pixelize_parameter_matrix,
         test_pixelize_missing_source_fails_plainly,
+        test_pixelize_rejects_out_of_range_params,
         test_assess_image_quality_runs_offline_checks,
         test_assess_image_quality_missing_file_plain,
         test_toolbox_generate_artwork_passes_optional_nodes,
@@ -3771,10 +3823,12 @@ def main() -> None:
         test_validator_negative_edges,
         test_face_brows_and_audio_spec_enum_edges,
         test_variable_dict_recognized_types_and_unknown,
+        test_variable_dict_default_matches_declared_type,
         test_audio_manager_tracks_tracks_and_volume,
         test_event_rule_engine,
         test_manifest_load,
         test_settings_round_trip,
+        test_settings_validates_volume_speed_and_font,
         test_art_spec_and_pipeline,
         test_border_policy_preserves_body,
         test_novel_adapter_builds_runnable_script,

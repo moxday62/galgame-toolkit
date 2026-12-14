@@ -54,3 +54,21 @@ class SettingsState:
     @classmethod
     def default(cls) -> "SettingsState":
         return cls()
+
+    def validate(self) -> list[str]:
+        """校验音量、速度与字号范围；返回错误列表，空列表表示合法。"""
+
+        errors: list[str] = []
+        for name in ("bgm_volume", "se_volume", "voice_volume"):
+            value = getattr(self, name)
+            if not 0.0 <= float(value) <= 1.0:
+                errors.append(f"音量 {name} 必须在 0~1 之间")
+        if self.text_speed < 0:
+            errors.append("文本速度不能为负")
+        if self.auto_play_interval < 0:
+            errors.append("自动播放间隔不能为负")
+        if self.dialogue_font_size < 1:
+            errors.append("对话框字号不能小于 1")
+        if self.dialogue_line_height is not None and self.dialogue_line_height < 1:
+            errors.append("对话框行高不能小于 1")
+        return errors

@@ -8,6 +8,30 @@ from .state import GameState
 
 VALID_VAR_TYPES = {"int", "float", "string", "bool", "list"}
 
+_TYPE_LABEL = {
+    "int": "整数",
+    "float": "数值",
+    "string": "字符串",
+    "bool": "布尔值",
+    "list": "列表",
+}
+
+
+def _matches_type(type_name: str, value: Any) -> bool:
+    """判断值是否符合声明类型；int/float 拒收 bool。"""
+
+    if type_name == "int":
+        return not isinstance(value, bool) and isinstance(value, int)
+    if type_name == "float":
+        return not isinstance(value, bool) and isinstance(value, (int, float))
+    if type_name == "string":
+        return isinstance(value, str)
+    if type_name == "bool":
+        return isinstance(value, bool)
+    if type_name == "list":
+        return isinstance(value, list)
+    return False
+
 
 @dataclass
 class VariableDefinition:
@@ -37,21 +61,15 @@ class VariableDictionary:
     def validate(self, state: GameState) -> list[str]:
         errors: list[str] = []
         for key, definition in self.definitions.items():
-            value = state.get_var(key)
-            is_bool = isinstance(value, bool)
             if definition.type not in VALID_VAR_TYPES:
                 errors.append(f"变量 {key} 类型未识别: {definition.type}")
                 continue
-            if definition.type == "int" and (is_bool or not isinstance(value, int)):
-                errors.append(f"变量 {key} 应为整数")
-            elif definition.type == "float" and (is_bool or not isinstance(value, (int, float))):
-                errors.append(f"变量 {key} 应为数值")
-            elif definition.type == "string" and not isinstance(value, str):
-                errors.append(f"变量 {key} 应为字符串")
-            elif definition.type == "bool" and not is_bool:
-                errors.append(f"变量 {key} 应为布尔值")
-            elif definition.type == "list" and not isinstance(value, list):
-                errors.append(f"变量 {key} 应为列表")
+            label = _TYPE_LABEL[definition.type]
+            value = state.get_var(key)
+            if not _matches_type(definition.type, value):
+                errors.append(f"变量 {key} 应为{label}")
+            if definition.default is not None and not _matches_type(definition.type, definition.default):
+                errors.append(f"变量 {key} 默认值应为{label}")
             if definition.choices and value not in definition.choices:
                 errors.append(f"变量 {key} 取值不在允许列表: {value}")
         return errors
