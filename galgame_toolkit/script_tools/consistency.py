@@ -6,8 +6,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ..assets.probe import AssetProbe
 from ..assets.registry import ResourceBundle
-from ..render.asset_probe import AssetProbe
 from .resource_report import ScriptResourceCollector
 
 

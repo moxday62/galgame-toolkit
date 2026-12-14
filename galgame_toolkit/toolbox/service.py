@@ -33,9 +33,9 @@ from ..assets.art import (
     vision_adapter_summary,
 )
 from ..assets.manifest import load_manifest
+from ..assets.probe import AssetProbe, AssetProbeReport
 from ..assets.registry import ResourceBundle
 from ..core.story import StoryScript
-from ..render.asset_probe import AssetProbe, AssetProbeReport
 from ..render.scene import RenderScene
 from ..render.adapter import SceneAdapter
 from ..render.renderer import NullRenderer, Renderer

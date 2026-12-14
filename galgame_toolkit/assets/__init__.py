@@ -46,6 +46,7 @@ from .cg import CGState, CGLayer
 from .character import CharacterLayer
 from .effects import CameraState, EffectManager
 from .manifest import load_manifest, write_manifest_template
+from .probe import AssetProbe, AssetProbeReport, create_minimal_png
 from .registry import ResourceBundle
 
 __all__ = [
@@ -57,6 +58,9 @@ __all__ = [
     "CameraState",
     "AudioManager",
     "ResourceBundle",
+    "AssetProbe",
+    "AssetProbeReport",
+    "create_minimal_png",
     "load_manifest",
     "write_manifest_template",
     "CharacterArtSpec",
