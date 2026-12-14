@@ -17,8 +17,55 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Any
+
+# 形如 StoryScript / ResourceBundle / Path 的类型型端口（首字母大写、无下划线）。
+_TYPE_PORT_RE = re.compile(r"^[A-Z][A-Za-z0-9]*$")
+
+
+@dataclass(frozen=True)
+class PortSpec:
+    """单个入参或出参端口的结构化描述。
+
+    kind:
+    - ``param``：普通参数（路径、开关、强度、端点等）；
+    - ``type``：入参接收的脚本/资源/绑定工程等领域对象；
+    - ``result``：出参产出的领域对象或报告。
+    """
+
+    name: str
+    kind: str = "param"
+    optional: bool = False
+    description: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "kind": self.kind,
+            "optional": self.optional,
+            "description": self.description,
+        }
+
+
+def _parse_port(text: str, default_kind: str) -> PortSpec:
+    """把目录条目里的字符串端口规范化为 PortSpec。
+
+    结尾 ``?`` 表示可选；`` | None`` 后缀只是可空修饰，不进端口名。
+    """
+
+    raw = text.strip()
+    optional = raw.endswith("?")
+    name = raw[:-1].strip() if optional else raw
+    name = name.replace(" | None", "").strip()
+    if default_kind == "result":
+        kind = "result"
+    elif _TYPE_PORT_RE.match(name):
+        kind = "type"
+    else:
+        kind = "param"
+    return PortSpec(name=name, kind=kind, optional=optional)
 
 
 @dataclass(frozen=True)
@@ -30,12 +77,18 @@ class ToolEntry:
     label: str
     python_call: str
     cli_command: str | None
-    inputs: list[str]
-    outputs: list[str]
+    inputs: list[PortSpec]
+    outputs: list[PortSpec]
     shared_pipeline: str
     description: str
     side_effect: bool = False
     status: str = "ready"
+
+    def __post_init__(self) -> None:
+        inputs = [p if isinstance(p, PortSpec) else _parse_port(p, "param") for p in self.inputs]
+        outputs = [p if isinstance(p, PortSpec) else _parse_port(p, "result") for p in self.outputs]
+        object.__setattr__(self, "inputs", inputs)
+        object.__setattr__(self, "outputs", outputs)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -44,8 +97,8 @@ class ToolEntry:
             "label": self.label,
             "python_call": self.python_call,
             "cli_command": self.cli_command,
-            "inputs": self.inputs,
-            "outputs": self.outputs,
+            "inputs": [p.to_dict() for p in self.inputs],
+            "outputs": [p.to_dict() for p in self.outputs],
             "shared_pipeline": self.shared_pipeline,
             "description": self.description,
             "side_effect": self.side_effect,

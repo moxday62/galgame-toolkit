@@ -3538,6 +3538,48 @@ def test_tool_catalog_groups_shared_pipelines_and_cli_mapping() -> None:
     assert_true("build_reference_rig_project" in ref_entry.python_call, "高层入口应调用流水线包装函数")
 
 
+def test_package_root_lazy_exports_assembly_layer() -> None:
+    import galgame_toolkit as g
+
+    assert_true(hasattr(g, "_LAZY"), "包根应保留装配层惰性符号映射")
+    for name, (_module_path, _attr) in g._LAZY.items():
+        assert_true(name in g.__all__, f"惰性符号 {name} 应出现在 __all__")
+        assert_true(getattr(g, name) is not None, f"{name} 应可惰性解析")
+
+    raised = False
+    try:
+        g.__getattr__("does_not_exist")
+    except AttributeError:
+        raised = True
+    assert_true(raised, "访问未知名应抛 AttributeError")
+
+
+def test_catalog_ports_are_structured() -> None:
+    from galgame_toolkit.toolbox.catalog import PortSpec, get_tool
+
+    entry = get_tool("story.analyze")
+    assert_true(entry is not None, "分析工具应存在")
+    assert_true(all(isinstance(p, PortSpec) for p in entry.inputs), "入参应为 PortSpec 结构")
+    first = entry.inputs[0]
+    assert_true(first.name == "StoryScript" and first.kind == "type", "领域对象入参应标记为 type")
+    optional_inputs = [p.name for p in entry.inputs if p.optional]
+    assert_true("start_node" in optional_inputs, "可选入参应标记 optional")
+    assert_true(entry.outputs[0].kind == "result", "出参应标记为 result")
+
+    serialized = entry.to_dict()
+    for port in serialized["inputs"]:
+        assert_true("name" in port and "kind" in port and "optional" in port, "端口序列化应含结构化字段")
+
+
+def test_probe_module_does_not_bind_rig_at_import() -> None:
+    import inspect
+
+    import galgame_toolkit.assets.probe as probe_mod
+
+    module_head = inspect.getsource(probe_mod).split("def _check_rig", 1)[0]
+    assert_true("from ..rig" not in module_head, "probe 模块级不应静态绑定 rig 仓库，应在方法内惰性加载")
+
+
 def test_comfy_probe_validates_offline_and_workflow_nodes() -> None:
     offline_probe = ComfyUIProbe(base_url="http://127.0.0.1:59999", timeout=1)
     offline = offline_probe.probe()
@@ -3999,6 +4041,9 @@ def main() -> None:
         test_asset_probe_reports_missing_local_images,
         test_asset_probe_import_compatibility_after_sink,
         test_tool_catalog_groups_shared_pipelines_and_cli_mapping,
+        test_package_root_lazy_exports_assembly_layer,
+        test_catalog_ports_are_structured,
+        test_probe_module_does_not_bind_rig_at_import,
         test_vision_adapters_classify_sources_and_backends,
         test_large_model_matting_backend_reports_endpoint_status,
         test_null_matting_backend_reports_body_risk,

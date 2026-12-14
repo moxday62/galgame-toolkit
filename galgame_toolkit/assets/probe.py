@@ -13,7 +13,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ..rig.repository import RigProjectRepository
 from .registry import ResourceBundle
 
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".svg"}
@@ -112,6 +111,10 @@ class AssetProbe:
                 report.unsupported_extensions.append(f"{audio_id}:{suffix or 'none'}")
 
     def _check_rig(self, relative_path: str, report: AssetProbeReport, label: str) -> None:
+        # 绑定工程仓库属 L1 平级纯解析依赖；仅在确有 rig 工程待校验时惰性加载，
+        # 避免资源探测模块在导入期被动拉起整个 rig 包。
+        from ..rig.repository import RigProjectRepository
+
         manifest_dir = Path(relative_path)
         if not manifest_dir.is_absolute() and self.bundle.characters.asset_root is not None:
             manifest_dir = self.bundle.characters.asset_root / manifest_dir

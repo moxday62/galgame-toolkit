@@ -41,10 +41,24 @@
 
 ## 后续待办（未接）
 
-1. 包根 `__init__` 惰性导出 engine/toolbox，降低包级加载成本。
-2. engine ↔ render 装配层解环：抽象渲染/场景接口，去掉反向 import。
-3. `toolbox/catalog.py` 的 inputs/outputs 从字符串描述收紧为真实 dataclass 类型，便于机器校验。
-4. 复核 `assets/` 与 `rig/` 之间的兄弟层引用（probe 引 rig.repository），必要时把 rig 仓库的纯数据部分再下沉。
+1. engine ↔ render 装配层解环：抽象渲染/场景接口，去掉反向 import。
+2. `rig/__init__.py` 包级全量聚合各子模块，导致复用 `repository` 时被动拉起整个 rig 包；可参照包根惰性导出改为按需加载。
+3. 复核 `assets/` 与 `rig/` 之间的兄弟层引用：当前 probe 已改为方法内惰性加载，方向合规（L1 平级纯解析），无需下沉；待 rig 包级惰性化后再确认加载面。
+
+## 本轮落地结果（0.15.10）
+
+**改动**
+- 包根 `__init__.py` 改为 PEP 562 惰性导出：`engine`（`GalGameEngine`/`Frame`）与 `toolbox` 门面函数首次访问时才 import，`import galgame_toolkit` 不再拉起装配层；`__all__` 与既有导入路径保持不变。
+- `toolbox/catalog.py` 新增 `PortSpec`（`name`/`kind`/`optional`/`description`），`ToolEntry.inputs/outputs` 由裸字符串改为结构化端口；字符串端口经 `_parse_port` 规范化（结尾 `?` 记可选、` | None` 仅作可空修饰、类型型端口记 `type`、出参记 `result`）。
+- `assets/probe.py` 去掉模块级对 `rig.repository` 的静态绑定，`RigProjectRepository` 改在 `_check_rig` 内惰性导入；核查确认 rig 目录全部为纯 Python 解析（无 pygame/渲染对象，numpy/PIL 均为函数内惰性导入），兄弟层引用方向合规，不下沉。
+
+**自测**
+- 全量回归 **180 项通过、0 失败、0 跳过**；`compileall` 干净。
+- 新增用例：包根惰性映射与可解析性、catalog 端口结构化字段、probe 模块级不静态绑定 rig。
+
+**自评**
+- 已达成：纯分析/探测小工具可在不加载引擎与服务门面的前提下单独 import；工具目录端口可被上层按类型机器校验；资源探测不再在导入期被动绑定绑定工程仓库。
+- 未达成（留待后续）：engine ↔ render 装配层内部环未解；rig 包级全量聚合尚未惰性化。
 
 ## 本轮落地结果（0.15.9）
 
