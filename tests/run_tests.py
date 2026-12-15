@@ -1177,6 +1177,69 @@ def test_scriptline_roundtrip_and_type_validation() -> None:
     assert_true(not is_valid_line_type("bogus"), "非法行类型应拒绝")
 
 
+def test_choice_line_roundtrip_keeps_branch() -> None:
+    from galgame_toolkit.story_builder import (
+        EXAMPLE_CHOICE_LINE,
+        LINE_CHOICE,
+        ScriptLine,
+        is_valid_line_type,
+    )
+
+    line = ScriptLine.from_dict(EXAMPLE_CHOICE_LINE)
+    restored = ScriptLine.from_dict(line.to_dict())
+    assert_true(is_valid_line_type(LINE_CHOICE), "选项行类型应合法")
+    assert_true(restored.branch.get("group") == "reply_001", "往返应保留选项分组")
+    assert_true(restored.branch.get("option_index") == 0, "往返应保留组内序号")
+    assert_true(restored.branch.get("next") == "scene_stay", "往返应保留分支目标")
+
+
+def test_rule_fallback_emits_no_choice_lines() -> None:
+    from galgame_toolkit.story_builder import LINE_CHOICE, NovelParser, build_script_lines
+
+    doc = NovelParser().parse_text(
+        "第一章 归乡\n四叔高声说：“你又来了。”\n（微微一笑）\n",
+        "归乡",
+    )
+    lines = build_script_lines(doc.sections)
+    assert_true(not any(line.line_type == LINE_CHOICE for line in lines), "规则兜底不切分支，不应产选项行")
+
+
+def test_model_choice_registers_group_and_target() -> None:
+    from galgame_toolkit.story_builder import ModelAnnotation, ModelChoice
+
+    choice = ModelChoice(text="转身离开", next="scene_leave", group="reply_001", option_index=1)
+    annotation = ModelAnnotation(section_id="section_001", choices=[choice])
+    assert_true(annotation.choices[0].text == "转身离开", "模型选项应登记文本")
+    assert_true(annotation.choices[0].next == "scene_leave", "模型选项应登记分支目标")
+    assert_true(annotation.choices[0].conditions == [], "条件默认空列表")
+    assert_true(annotation.choices[0].effects == {}, "副作用默认空字典")
+
+
+def test_reviewer_flags_choice_without_group() -> None:
+    from galgame_toolkit.story_builder.draft import DraftChapter, ScriptDraft
+    from galgame_toolkit.story_builder.review import RuleReviewer
+    from galgame_toolkit.story_builder.scriptline import ScriptLine
+
+    chapter = DraftChapter(
+        chapter_id="c",
+        title="选项",
+        lines=[
+            ScriptLine(line_id="c__000", line_type="choice", text="留下来", branch={}),
+            ScriptLine(
+                line_id="c__001",
+                line_type="choice",
+                text="转身离开",
+                branch={"group": "reply_001", "option_index": 1, "next": "scene_leave"},
+            ),
+        ],
+    )
+    draft = ScriptDraft(title="选项例", chapters=[chapter])
+    review = RuleReviewer().review(draft)
+    pending = set(review.pending_line_ids())
+    assert_true("c__000" in pending, "未登记分组的选项应待复核")
+    assert_true("c__001" not in pending, "已登记分组的选项应通过")
+
+
 def test_scriptline_fallback_classifies_lines() -> None:
     from galgame_toolkit.story_builder import (
         LINE_DIALOGUE,
@@ -5111,6 +5174,8 @@ def main() -> None:
         test_hybrid_merge_prefers_model_and_fills_rule,
         test_model_name_validation_filters_dirty_names,
         test_scriptline_roundtrip_and_type_validation,
+        test_choice_line_roundtrip_keeps_branch,
+        test_rule_fallback_emits_no_choice_lines,
         test_scriptline_fallback_classifies_lines,
         test_node_carries_structured_script_lines,
         test_draft_serializes_and_roundtrips,
@@ -5120,6 +5185,8 @@ def main() -> None:
         test_generate_from_draft_emits_dialogue_nodes,
         test_draft_validate_reports_bad_line_type,
         test_reviewer_flags_environment_and_pose_without_target,
+        test_model_choice_registers_group_and_target,
+        test_reviewer_flags_choice_without_group,
         test_review_drops_invalid_line_type_suggestion,
         test_render_loop_collects_scene_without_window,
         test_dialogue_box_scene_maps_settings_assets,

@@ -1,6 +1,6 @@
 # Galgame Python 工具库
 
-一个面向 AI 剧情生成与视觉小说开发的 Python 函数库，覆盖剧情节点、分支选项、变量好感度、条件标签、存档回滚、对话回顾、资源注册、演出指令、设置项、插件扩展、基础输入交互和素材探测。当前版本：`0.15.26`。
+一个面向 AI 剧情生成与视觉小说开发的 Python 函数库，覆盖剧情节点、分支选项、变量好感度、条件标签、存档回滚、对话回顾、资源注册、演出指令、设置项、插件扩展、基础输入交互和素材探测。当前版本：`0.15.27`。
 
 > ## ⚠️ 实验原型 · 未经过严谨测试（请先阅读）
 >
@@ -390,11 +390,11 @@ frame = engine.next()
 - `probe_resources`：扫描本地素材缺失情况；
 - `parse_novel_text/parse_novel_file`：解析小说章节；`parse_novel_file` 依次回退 UTF-8（含 BOM）/ GB18030，缺文件、空文档或编码无法识别时抛 `NovelParseError`；台词切分兼容弯引号、直角引号与直引号 `"..."`；
 - `adapt_novel`：转换为可运行剧本与素材需求，可传 `annotator` 标注器实例或类型名（`rule` / `llm` / `hybrid`）；
-- `TextAnnotator` / `RuleAnnotator` / `LlmAnnotator` / `HybridAnnotator` / `create_annotator`：原文→简报标注器抽象，规则实现零依赖离线兜底，`LlmAnnotator` 为占位待外部实现；`ModelDialogue` / `ModelCharacter` / `ModelScene` / `ModelAnnotation` 为模型原始输出契约，`is_valid_model_name` 做落表前校验；两条路径填写同一套 `CharacterBrief` / `SceneBrief` 中间结构，下游不感知来源；
+- `TextAnnotator` / `RuleAnnotator` / `LlmAnnotator` / `HybridAnnotator` / `create_annotator`：原文→简报标注器抽象，规则实现零依赖离线兜底，`LlmAnnotator` 为占位待外部实现；`ModelDialogue` / `ModelCharacter` / `ModelScene` / `ModelChoice` / `ModelAnnotation` 为模型原始输出契约，`is_valid_model_name` 做落表前校验；两条路径填写同一套 `CharacterBrief` / `SceneBrief` 中间结构，下游不感知来源；
 - `adapt_novel_to_script`：解析 → 大纲/改编 → 可选导出一条龙，响应带 `report`（角色数、台词行数、已归属/未归属台词数、节点数）；
-- `ScriptLine` / `build_script_lines` / `is_valid_line_type`：格式剧本中间表示，把台词/旁白/动作/神态/内心 OS/环境/建模姿势拆成结构化行（`line_id/line_type/speaker/text/parenthetical/target/source_section/meta`）；规则兜底从段落与括号片段粗分类，模型适配器可照同一结构补全规则抽不全的部分；`target` 承载角色建模指令（expression/position/pose/outfit/background 等），主干节点携带本段全部行、对白节点按文本匹配对应台词行；这是推荐路径而非硬绑定，规则直连仍可兜底。
+- `ScriptLine` / `build_script_lines` / `is_valid_line_type`：格式剧本中间表示，把台词/旁白/动作/神态/内心 OS/环境/建模姿势/对话选项拆成结构化行（`line_id/line_type/speaker/text/parenthetical/target/branch/source_section/meta`）；规则兜底从段落与括号片段粗分类，模型适配器可照同一结构补全规则抽不全的部分；`target` 承载角色建模指令（expression/position/pose/outfit/background 等），`branch` 承载对话选项的分组/目标/条件/副作用，主干节点携带本段全部行、对白节点按文本匹配对应台词行；这是推荐路径而非硬绑定，规则直连仍可兜底。
 - `export_adapted_script`：导出改编 JSON；
-- `ScriptDraft` / `DraftChapter`：批量格式化剧本容器，按章节组织、结构化行按先后顺序排列；每行自带归属（台词 / 旁白 / 动作 / 神态 / 内心 OS / 环境 / 姿势），可序列化为 JSON 往返并做结构校验（行类型、line_id 唯一、行序连续）；`build_script_draft()` 从大纲生成，外部适配器也可直接构造导入。
+- `ScriptDraft` / `DraftChapter`：批量格式化剧本容器，按章节组织、结构化行按先后顺序排列；每行自带归属（台词 / 旁白 / 动作 / 神态 / 内心 OS / 环境 / 姿势 / 选项），可序列化为 JSON 往返并做结构校验（行类型、line_id 唯一、行序连续）；`build_script_draft()` 从大纲生成，外部适配器也可直接构造导入。
 - `ReviewPass` / `LineReview` / `RuleReviewer` / `LlmReviewer` / `create_reviewer`：剧本审查中间表示，逐条记录状态（待复核 / 确认 / 改判 / 剔除）、审查意见与改判建议；审查原则围绕剧本情景表达（台词归属、旁白边界、动作神态 OS 拆分、小说手法适配剧本表达）；`review_script_draft()` 跑一轮审查，`generate_from_draft()` 在审查确认后一键生成章节与对话框节点；审查器可替换，规则离线兜底，模型适配器外部接入，不绑死模型路径。
 - `build_render_scene`：收集当前帧渲染场景；
 - `create_render_loop`：创建渲染调度器。

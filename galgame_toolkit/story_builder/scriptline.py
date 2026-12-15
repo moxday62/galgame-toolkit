@@ -21,8 +21,10 @@
 - ``inner_os``：内心 OS，``speaker`` 为主角，``text`` 为心理活动。
 - ``environment``：环境/场景描写，``target`` 可挂 ``background``。
 - ``pose``：建模/姿势指令（站位、姿势、服装切换），``target.position/pose/outfit``。
+- ``choice``：主角 / 玩家可选项，``text`` 为选项文本；一组选项共用 ``branch.group``，
+  ``branch.next`` 为分支目标（未接分支时留空）。规则兜底不切分支，选项由模型 / 人工补全。
 
-``target`` 字段约定（均为可选，缺省 ``None``）::
+``target`` 字段约定（建模 / 场景指令，均为可选，缺省 ``None``）::
 
     {
         "character_id": str | None,
@@ -31,6 +33,16 @@
         "pose": str | None,
         "outfit": str | None,
         "background": str | None,
+    }
+
+``branch`` 字段约定（仅 ``choice`` 行使用，分支路由信息，与建模目标分离）::
+
+    {
+        "group": str,            # 选择组键，同组选项填相同值
+        "option_index": int,     # 组内序号，从 0 起
+        "next": str | None,      # 目标节点 / 章节 id；未接分支留空
+        "conditions": list[dict],# 选项可见条件，可空
+        "effects": dict,         # 选中副作用，可空
     }
 """
 
@@ -50,6 +62,7 @@ LINE_EMOTION = "emotion"
 LINE_INNER_OS = "inner_os"
 LINE_ENVIRONMENT = "environment"
 LINE_POSE = "pose"
+LINE_CHOICE = "choice"
 
 LINE_TYPES = (
     LINE_DIALOGUE,
@@ -59,6 +72,7 @@ LINE_TYPES = (
     LINE_INNER_OS,
     LINE_ENVIRONMENT,
     LINE_POSE,
+    LINE_CHOICE,
 )
 
 # 内心 OS 提示词：命中倾向判为心理活动（规则粗标，模型可复核改判）。
@@ -80,6 +94,7 @@ class ScriptLine:
         text: 展示文本（台词或叙述/动作/OS 正文）。
         parenthetical: 括号内原文（动作/神态/OS 原始措辞），分类后由 line_type 与 target 表达。
         target: 建模/场景指令，见模块 docstring 的 target 约定。
+        branch: 分支路由信息，仅 ``choice`` 行使用，见模块 docstring 的 branch 约定。
         source_section: 来源段落 ``section_id``。
         meta: 扩展信息（置信度、是否待复核、来源标记等）。
     """
@@ -90,6 +105,7 @@ class ScriptLine:
     text: str = ""
     parenthetical: str = ""
     target: dict[str, Any] = field(default_factory=dict)
+    branch: dict[str, Any] = field(default_factory=dict)
     source_section: str = ""
     meta: dict[str, Any] = field(default_factory=dict)
 
@@ -101,6 +117,7 @@ class ScriptLine:
             "text": self.text,
             "parenthetical": self.parenthetical,
             "target": dict(self.target),
+            "branch": dict(self.branch),
             "source_section": self.source_section,
             "meta": dict(self.meta),
         }
@@ -114,6 +131,7 @@ class ScriptLine:
             text=data.get("text", ""),
             parenthetical=data.get("parenthetical", ""),
             target=dict(data.get("target", {})),
+            branch=dict(data.get("branch", {})),
             source_section=data.get("source_section", ""),
             meta=dict(data.get("meta", {})),
         )
@@ -140,8 +158,8 @@ def build_script_lines(sections: list[SourceSection]) -> list[ScriptLine]:
 
     保守口径：引号台词落成 ``dialogue`` 行（说话人回填自标注结果），其余叙述落成
     ``narration`` 行；括号片段粗分为动作/神态/OS 子行，``parenthetical`` 保留原文。
-    环境描写、建模姿势指令规则层不硬判，留空待模型适配器补全；归属不确定的台词
-    说话人留空，不伪造角色。
+    环境描写、建模姿势指令规则层不硬判，留空待模型适配器补全；对话选项（``choice``）
+    规则层不切分支，一律由模型 / 人工补全；归属不确定的台词说话人留空，不伪造角色。
     """
 
     lines: list[ScriptLine] = []
@@ -222,6 +240,19 @@ EXAMPLE_SCRIPT_LINE: dict[str, Any] = {
     "text": "（微微一笑）",
     "parenthetical": "微微一笑",
     "target": {"character_id": "shen_qing", "expression": "smile", "position": "center"},
+    "source_section": "section_001",
+    "meta": {"fallback": False, "coarse": False},
+}
+
+#: 一条示例对话选项行；同组选项共用 ``branch.group``，未接分支时 ``next`` 留空。
+EXAMPLE_CHOICE_LINE: dict[str, Any] = {
+    "line_id": "section_001__010",
+    "line_type": LINE_CHOICE,
+    "speaker": "",
+    "text": "留下来听她把话说完",
+    "parenthetical": "",
+    "target": {},
+    "branch": {"group": "reply_001", "option_index": 0, "next": "scene_stay", "conditions": [], "effects": {}},
     "source_section": "section_001",
     "meta": {"fallback": False, "coarse": False},
 }

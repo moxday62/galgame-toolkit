@@ -45,6 +45,22 @@
 1. ~~可选：抽象渲染/场景接口，便于接入 Web/Godot/Unity 后端~~（0.15.13 已落地为 `SceneSource` / `SceneBuilder` 协议；真实跨引擎后端接入仍属后续专项）。
 2. 复核 `assets/` 与 `rig/` 之间的兄弟层引用：probe 已方法内惰性加载，rig 包级已惰性导出，方向合规（L1 平级纯解析），无需下沉。
 
+## 本轮落地结果（0.15.27）
+
+**改动**
+- 预留对话选项行：`ScriptLine` 新增 `choice` 行类型，独立 `branch` 字段承载分组（`group/option_index`）、分支目标（`next`）、可见条件（`conditions`）与选中副作用（`effects`），与建模 `target` 分离；规则兜底不切分支，选项由模型 / 人工补全。
+- 模型契约补 `ModelChoice`（text/next/conditions/effects/group/option_index），`ModelAnnotation.choices` 成组登记；docstring 写明模型按格式补全剧本与选项分组的口径，库内不调模型、不持 key。
+- 审查自检：选项行未登记分组时标待复核；未接分支（`next` 留空）属当前不分支口径，不判疑点；序列化往返贯通 `branch`。
+
+**自测**
+- 全量回归 **241 项通过、0 失败、17 跳过**（237 + 4 新夹具）；`compileall` 干净；分层扫描总相对导入 298 条、反向/可疑 78，无新增 L1/L0→L2 反向边。
+- 新增用例：选项行往返保留 branch、规则兜底不产选项、模型选项成组登记、未分组选项待复核。
+
+**自评**
+- 已达成：结构与契约可容纳对话选项，先做不分支剧情；后续接分支时选项按 `group` 成组、`next` 指向目标节点即可映射到 `StoryNode.choices`。
+- 未达成（后续）：选项行到 `StoryNode.choices` 的投递落地、条件/副作用在选项级的运行时生效、模型适配器对 ScriptLine/ModelChoice 的真实回填；其余 P2 占位同 0.15.26。
+
+
 ## 本轮落地结果（0.15.26）
 
 **改动**

@@ -15,7 +15,20 @@ SDK、不持有 API key、也不把模型调用写进引擎循环。两条路径
 - :class:`ModelCharacter``：角色候选 ``name`` 与可选 ``role`` / ``personality`` /
   ``relationships``。
 - :class:`ModelScene``：场景候选 ``name`` 与 ``atmosphere``。
+- :class:`ModelChoice``：一条对话选项 ``text``、可选 ``next`` 目标、``conditions`` /
+  ``effects`` 与 ``group`` / ``option_index`` 分组；未接分支时 ``next`` 留空。
 - :class:`ModelAnnotation``：按 ``section_id`` 归组的上述产出。
+
+模型按格式补全剧本
+------------------
+模型适配器除回填台词归属、抽角色 / 场景外，可照 :class:`ScriptLine` 结构补全规则抽
+不全的行：动作、神态、内心 OS、环境、姿势，以及对话选项。补全时须遵守：
+
+- 每行标明 ``line_type``（dialogue / narration / action / emotion / inner_os /
+  environment / pose / choice）；归属不确定的说话人留空，不伪造角色。
+- 选项成组填写：同组选项共用 ``branch.group``，``option_index`` 从 0 起；先做不分支
+  剧情时 ``next`` / ``conditions`` / ``effects`` 均可留空，后续再接分支。
+- 建模 / 场景指令挂 ``target``，分支路由信息挂 ``branch``，二者不混填。
 
 模型产出落表前必须再过合法性校验（:func:`is_valid_model_name`：名称长度、文字字符、
 停用字/叙事词过滤、去重），不直接采信模型原文；未知称谓可要求全文重复出现再入表。
@@ -25,6 +38,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from typing import Any
 
 from .brief import (
     DEFAULT_NARRATIVE_WORDS,
@@ -66,6 +80,22 @@ class ModelScene:
 
 
 @dataclass
+class ModelChoice:
+    """模型补全的一条对话选项（主角 / 玩家可选项）。
+
+    一组选项填相同 ``group``，``option_index`` 为组内序号；``next`` 为分支目标节点 /
+    章节 id，未接分支（先做不分支剧情）时留空；``conditions`` / ``effects`` 可空。
+    """
+
+    text: str
+    next: str | None = None
+    conditions: list[dict[str, Any]] = field(default_factory=list)
+    effects: dict[str, Any] = field(default_factory=dict)
+    group: str = ""
+    option_index: int = -1
+
+
+@dataclass
 class ModelAnnotation:
     """按章节归组的模型标注产出。"""
 
@@ -73,6 +103,7 @@ class ModelAnnotation:
     dialogues: list[ModelDialogue] = field(default_factory=list)
     characters: list[ModelCharacter] = field(default_factory=list)
     scenes: list[ModelScene] = field(default_factory=list)
+    choices: list[ModelChoice] = field(default_factory=list)
 
 
 # ---------- 标注结果 ----------
@@ -144,9 +175,9 @@ class LlmAnnotator(TextAnnotator):
 
     真实接入时继承本类或直接实现 :class:`TextAnnotator`：
 
-    1. 按 :class:`ModelDialogue` / :class:`ModelCharacter` / :class:`ModelScene`
-       组织模型输出，回填 ``DialogueLine.speaker`` 并构造 ``CharacterBrief`` /
-       ``SceneBrief``；
+    1. 按 :class:`ModelDialogue` / :class:`ModelCharacter` / :class:`ModelScene` /
+       :class:`ModelChoice` 组织模型输出，回填 ``DialogueLine.speaker`` 并构造
+       ``CharacterBrief`` / ``SceneBrief``，选项按 ``group`` 成组登记；
     2. 模型产出经 :func:`is_valid_model_name` 校验、去重与停用词过滤后落表，
        不直接采信；归属不确定的台词留空交人工复核。
 

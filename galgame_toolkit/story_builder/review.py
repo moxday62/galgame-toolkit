@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .draft import ScriptDraft
-from .scriptline import LINE_DIALOGUE, ScriptLine, is_valid_line_type
+from .scriptline import LINE_CHOICE, LINE_DIALOGUE, ScriptLine, is_valid_line_type
 
 # ---------- 审查原则（剧本情景表达） ----------
 
@@ -296,8 +296,9 @@ class ScriptReviewer(ABC):
 class RuleReviewer(ScriptReviewer):
     """规则自检：离线跑保守检查，只标疑点，不自动改判归属。
 
-    检查项：空文本、台词未归属、行类型非法、动作 / 神态 / OS 缺少可演出内容。
-    其余行默认确认通过；疑点行标 ``pending`` 并注明原则，交模型或人工复核。
+    检查项：空文本、台词未归属、行类型非法、动作 / 神态 / OS 缺少可演出内容、
+    选项未登记分组。其余行默认确认通过；疑点行标 ``pending`` 并注明原则，交模型或
+    人工复核。选项未接分支（``next`` 留空）属当前不分支口径，不判为疑点。
     """
 
     def review(self, draft: ScriptDraft) -> ReviewPass:
@@ -325,6 +326,9 @@ class RuleReviewer(ScriptReviewer):
             ):
                 notes.append("姿势指令行未挂站位 / 姿势 / 服装，建议在 target 补充建模目标。")
                 criteria.append("action_emotion_untagged")
+            if line.line_type == LINE_CHOICE and line.text.strip() and not (line.branch or {}).get("group"):
+                notes.append("对话选项未登记分组，后续做分支时同组选项需共用 branch.group。")
+                criteria.append("medium_adaptation")
 
             status = REVIEW_PENDING if notes else REVIEW_CONFIRMED
             review_pass.review_line(
