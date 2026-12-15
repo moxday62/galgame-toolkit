@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from .annotator import RuleAnnotator, TextAnnotator
 from .brief import CharacterBrief, PlotPoint, SceneBrief
 from .outline import StoryOutline
-from .scriptline import build_script_lines
+from .scriptline import LINE_DIALOGUE, build_script_lines
 from .source import SourceDocument
 
 
@@ -25,10 +27,17 @@ class OutlineBuilder:
         scenes: list[SceneBrief] = annotation.scenes
         plot_points: list[PlotPoint] = []
 
+        model_by_section: dict[str, list[dict[str, Any]]] = {}
+        for line in annotation.structured_lines:
+            section_id = str(line.get("source_section", ""))
+            model_by_section.setdefault(section_id, []).append(line)
+
         for index, section in enumerate(document.sections):
             summary = self._summarize(section.text)
             dialogues = [dialogue.to_dict() for dialogue in section.dialogues]
-            script_lines = [line.to_dict() for line in build_script_lines([section])]
+            rule_lines = [line.to_dict() for line in build_script_lines([section])]
+            model_lines = model_by_section.get(section.section_id, [])
+            script_lines = self._merge_lines(model_lines, rule_lines)
             plot_points.append(
                 PlotPoint(
                     point_id=f"beat_{index + 1:03d}",
@@ -52,6 +61,51 @@ class OutlineBuilder:
             source_document=document.source_file,
             notes=["规则化抽取结果，角色姓名、关系和情节重点建议人工复核后再接入 LLM 扩写。"],
         )
+
+    @staticmethod
+    def _merge_lines(
+        model_lines: list[dict[str, Any]],
+        rule_lines: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """合并模型结构化行与规则兜底行。
+
+        口径：模型行优先；模型完全没给行时规则整条兜底。模型已合成结构化行后，
+        规则只按原文台词补缺（防止漏台词），规则粗分类的叙述 / 动作 / 神态子行
+        不再叠加，避免重复旁白与动作。按 ``(行类型, 归一文本, 说话人)`` 去重。
+        """
+
+        def norm(text: Any) -> str:
+            return "".join(str(text or "").split())
+
+        merged: list[dict[str, Any]] = []
+        seen: set[tuple[str, str, str]] = set()
+        model_dialogue_texts: set[str] = set()
+
+        for line in model_lines:
+            line_type = str(line.get("line_type", ""))
+            key = (line_type, norm(line.get("text", "")), str(line.get("speaker", "")))
+            if key in seen:
+                continue
+            seen.add(key)
+            merged.append(line)
+            if line_type == LINE_DIALOGUE:
+                model_dialogue_texts.add(norm(line.get("text", "")))
+
+        if not merged:
+            return rule_lines
+
+        for line in rule_lines:
+            if line.get("line_type") != LINE_DIALOGUE:
+                continue
+            text = norm(line.get("text", ""))
+            if text in model_dialogue_texts:
+                continue
+            key = (LINE_DIALOGUE, text, str(line.get("speaker", "")))
+            if key in seen:
+                continue
+            seen.add(key)
+            merged.append(line)
+        return merged
 
     @staticmethod
     def _summarize(text: str, max_length: int = 90) -> str:

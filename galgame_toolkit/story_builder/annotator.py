@@ -50,6 +50,7 @@ from .brief import (
     SceneBrief,
 )
 from .llm_client import LlmClientError, OpenAiCompatibleClient
+from .scriptline import LINE_CHOICE, is_valid_line_type
 from .source import SourceSection
 
 
@@ -107,6 +108,7 @@ class ModelAnnotation:
     characters: list[ModelCharacter] = field(default_factory=list)
     scenes: list[ModelScene] = field(default_factory=list)
     choices: list[ModelChoice] = field(default_factory=list)
+    structured_lines: list[dict[str, Any]] = field(default_factory=list)
 
 
 # ---------- 标注结果 ----------
@@ -114,10 +116,11 @@ class ModelAnnotation:
 
 @dataclass
 class AnnotationResult:
-    """标注结果：角色卡与场景卡。"""
+    """标注结果：角色卡、场景卡与模型补全的结构化剧本行。"""
 
     characters: list[CharacterBrief]
     scenes: list[SceneBrief]
+    structured_lines: list[dict[str, Any]] = field(default_factory=list)
 
 
 def is_valid_model_name(
@@ -183,8 +186,9 @@ class LlmAnnotator(TextAnnotator):
     - 模型产出先过 :func:`is_valid_model_name` 校验、去重与停用词过滤再落表，
       归属不确定的台词留空，不伪造角色。
 
-    模型补全的对话选项（:class:`ModelChoice`）解析进 :class:`ModelAnnotation`
-    暂存；当前不分支口径下选项落表入口仍是预留位，待分支剧情链路接通后回填。
+    模型可在 ``lines`` 里直接产出结构化剧本行（动作 / 神态 / OS / 环境 / 姿势 /
+    选项），经 :class:`AnnotationResult.structured_lines` 带回草稿；规则行只做
+    补缺兜底。``choices`` 为兼容契约位，统一转成 ``choice`` 剧本行并入。
     """
 
     def __init__(
@@ -206,7 +210,46 @@ class LlmAnnotator(TextAnnotator):
         annotations = self._parse_annotations(raw)
         self._backfill(sections, annotations)
         characters, scenes = self._build_briefs(sections, annotations)
-        return AnnotationResult(characters=characters, scenes=scenes)
+        structured_lines = self._collect_structured_lines(annotations)
+        return AnnotationResult(
+            characters=characters,
+            scenes=scenes,
+            structured_lines=structured_lines,
+        )
+
+    @staticmethod
+    def _collect_structured_lines(
+        annotations: list[ModelAnnotation],
+    ) -> list[dict[str, Any]]:
+        """汇总模型结构化行；``choices`` 契约位统一转成 ``choice`` 剧本行并入。"""
+
+        lines: list[dict[str, Any]] = []
+        for annotation in annotations:
+            lines.extend(annotation.structured_lines)
+            for choice_index, choice in enumerate(annotation.choices):
+                if not choice.text:
+                    continue
+                option_index = choice.option_index if choice.option_index >= 0 else choice_index
+                lines.append(
+                    {
+                        "line_id": f"{annotation.section_id}__choice_{choice_index:03d}",
+                        "line_type": LINE_CHOICE,
+                        "speaker": "",
+                        "text": choice.text,
+                        "parenthetical": "",
+                        "target": {},
+                        "branch": {
+                            "group": choice.group,
+                            "option_index": option_index,
+                            "next": choice.next,
+                            "conditions": choice.conditions,
+                            "effects": choice.effects,
+                        },
+                        "source_section": annotation.section_id,
+                        "meta": {"model": True},
+                    }
+                )
+        return lines
 
     # ---------- 报文构造与解析 ----------
 
@@ -236,9 +279,17 @@ class LlmAnnotator(TextAnnotator):
             '"personality": [], "relationships": []}],\n'
             '      "scenes": [{"name": "场景名", "atmosphere": "日常"}],\n'
             '      "choices": [{"text": "选项", "next": "", "conditions": [], '
-            '"effects": {}, "group": "", "option_index": 0}]\n'
+            '"effects": {}, "group": "", "option_index": 0}],\n'
+            '      "lines": [{"line_type": "emotion", "speaker": "", '
+            '"text": "皱眉", "parenthetical": "", "target": {"character_id": "", '
+            '"expression": "皱眉"}, "branch": {}}]\n'
             "    }\n"
             "  ]\n}\n\n"
+            'line_type 取值：dialogue / narration / action / emotion / inner_os / '
+            'environment / pose / choice。lines 是你合成并审查过的结构化剧本行：'
+            '动作、神态、内心 OS、环境、姿势、选项都拆成独立行；target 挂建模/场景'
+            '指令，branch 仅 choice 行填分组与分支目标；拿不准归属时 speaker 留空，'
+            '不要伪造角色。\n\n'
             + "\n\n".join(blocks)
         )
         return [
@@ -315,6 +366,14 @@ class LlmAnnotator(TextAnnotator):
                 for item in entry.get("choices", [])
                 if isinstance(item, dict)
             ]
+            raw_lines = entry.get("lines") or entry.get("structured_lines") or []
+            structured: list[dict[str, Any]] = []
+            for line_index, raw_line in enumerate(raw_lines):
+                if not isinstance(raw_line, dict):
+                    continue
+                normalized = LlmAnnotator._normalize_model_line(raw_line, section_id, line_index)
+                if normalized is not None:
+                    structured.append(normalized)
             annotations.append(
                 ModelAnnotation(
                     section_id=section_id,
@@ -322,9 +381,39 @@ class LlmAnnotator(TextAnnotator):
                     characters=characters,
                     scenes=scenes,
                     choices=choices,
+                    structured_lines=structured,
                 )
             )
         return annotations
+
+    @staticmethod
+    def _normalize_model_line(
+        raw: dict[str, Any], section_id: str, index: int
+    ) -> dict[str, Any] | None:
+        """规范化模型给出的结构化剧本行；非法行类型 / 空文本行返回 ``None`` 过滤。"""
+
+        line_type = str(raw.get("line_type", "")).strip()
+        if not is_valid_line_type(line_type):
+            return None
+        text = str(raw.get("text", "")).strip()
+        if not text:
+            return None
+        target = raw.get("target")
+        branch = raw.get("branch")
+        line_id = str(raw.get("line_id", "")).strip() or f"{section_id}__{index:03d}"
+        meta = dict(raw.get("meta", {})) if isinstance(raw.get("meta", {}), dict) else {}
+        meta.setdefault("model", True)
+        return {
+            "line_id": line_id,
+            "line_type": line_type,
+            "speaker": str(raw.get("speaker", "")).strip(),
+            "text": text,
+            "parenthetical": str(raw.get("parenthetical", "")).strip(),
+            "target": dict(target) if isinstance(target, dict) else {},
+            "branch": dict(branch) if isinstance(branch, dict) else {},
+            "source_section": section_id,
+            "meta": meta,
+        }
 
     # ---------- 归属回填与简报落表 ----------
 

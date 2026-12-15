@@ -1236,6 +1236,114 @@ def test_llm_annotator_with_mock_transport() -> None:
     assert_true(dialogues[1].speaker == "林晚", "次条台词应归属林晚")
 
 
+def test_llm_model_structured_lines_flow_into_draft() -> None:
+    import json as _json
+    from galgame_toolkit.story_builder import (
+        LlmAnnotator,
+        LlmConfig,
+        NovelParser,
+        OpenAiCompatibleClient,
+        OutlineBuilder,
+        ScriptDraft,
+    )
+
+    payload = {
+        "sections": [
+            {
+                "section_id": "section_001",
+                "dialogues": [
+                    {"speaker": "四叔", "text": "请坐。"},
+                ],
+                "characters": [],
+                "scenes": [],
+                "choices": [],
+                "lines": [
+                    {
+                        "line_type": "emotion",
+                        "speaker": "四叔",
+                        "text": "皱眉",
+                        "target": {"character_id": "si_shu", "expression": "皱眉"},
+                    },
+                    {
+                        "line_type": "choice",
+                        "text": "留下",
+                        "branch": {"group": "g1", "option_index": 0},
+                    },
+                ],
+            }
+        ]
+    }
+
+    def transport(_request: dict) -> dict:
+        return {"choices": [{"message": {"content": _json.dumps(payload, ensure_ascii=False)}}]}
+
+    config = LlmConfig(endpoint="http://127.0.0.1", api_key="test-key", model="mock")
+    client = OpenAiCompatibleClient(config=config, transport=transport)
+    doc = NovelParser().parse_text(
+        "第一章 开端\n四叔说：“请坐。”\n“我这回是来告别的。”\n", "占位"
+    )
+    outline = OutlineBuilder(LlmAnnotator(client=client)).build(doc)
+
+    lines = outline.plot_points[0].lines
+    types = [line.get("line_type") for line in lines]
+    texts = [line.get("text") for line in lines]
+    assert_true("emotion" in types and "choice" in types, "模型结构化行应进入草稿")
+    assert_true("皱眉" in texts and "留下" in texts, "模型行文本应保留")
+    assert_true("请坐。" in texts, "模型认领的台词应保留")
+    assert_true("我这回是来告别的。" in texts, "模型未认领的台词应由规则补缺")
+
+    model_index = min(i for i, text in enumerate(texts) if text in {"皱眉", "留下"})
+    rule_fallback_index = texts.index("我这回是来告别的。")
+    assert_true(model_index < rule_fallback_index, "模型行应排在规则补缺行之前")
+
+    draft = ScriptDraft.from_outline(outline)
+    assert_true(len(draft.chapters[0].lines) == len(lines), "草稿行序应与大纲一致")
+
+
+def test_llm_model_invalid_lines_are_filtered() -> None:
+    import json as _json
+    from galgame_toolkit.story_builder import (
+        LlmAnnotator,
+        LlmConfig,
+        NovelParser,
+        OpenAiCompatibleClient,
+        OutlineBuilder,
+    )
+
+    payload = {
+        "sections": [
+            {
+                "section_id": "section_001",
+                "dialogues": [],
+                "characters": [],
+                "scenes": [],
+                "choices": [],
+                "lines": [
+                    {"line_type": "teleport", "text": "越界类型"},
+                    {"line_type": "action", "text": ""},
+                    {"line_type": "emotion", "text": "轻笑"},
+                ],
+            }
+        ]
+    }
+
+    def transport(_request: dict) -> dict:
+        return {"choices": [{"message": {"content": _json.dumps(payload, ensure_ascii=False)}}]}
+
+    config = LlmConfig(endpoint="http://127.0.0.1", api_key="test-key", model="mock")
+    client = OpenAiCompatibleClient(config=config, transport=transport)
+    doc = NovelParser().parse_text("第一章 开端\n四叔说：“请坐。”\n", "占位")
+    outline = OutlineBuilder(LlmAnnotator(client=client)).build(doc)
+
+    lines = outline.plot_points[0].lines
+    texts = [line.get("text") for line in lines]
+    types = [line.get("line_type") for line in lines]
+    assert_true("轻笑" in texts, "合法模型行应保留")
+    assert_true("越界类型" not in texts, "非法行类型应过滤")
+    assert_true("teleport" not in types, "非法行类型不应进入草稿")
+    assert_true("请坐。" in texts, "规则台词仍应兜底保留")
+
+
 def test_llm_reviewer_with_mock_transport() -> None:
     import json as _json
     from galgame_toolkit.story_builder import (
@@ -5459,6 +5567,8 @@ def main() -> None:
         test_annotator_rule_injection_matches_default,
         test_annotator_factory_and_llm_placeholder,
         test_llm_annotator_with_mock_transport,
+        test_llm_model_structured_lines_flow_into_draft,
+        test_llm_model_invalid_lines_are_filtered,
         test_llm_reviewer_with_mock_transport,
         test_llm_client_missing_credentials_raises,
         test_annotator_kind_string_passes_through_facade,

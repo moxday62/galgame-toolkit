@@ -51,7 +51,7 @@ JSON 剧情脚本 + asset_manifest + art_requests
 |---|---|---|
 | 台词归属 speaker | `RuleAnnotator` + `BriefExtractor`：称谓表 + 言说动词正则 + 就近窗口；覆盖不到留空 | `LlmAnnotator` 经 OpenAI 兼容客户端回填 `section.dialogues[].speaker`；不确定留空 |
 | 角色 / 场景抽取 | 规则抽称谓与场景，落 `CharacterBrief` / `SceneBrief` | `LlmAnnotator` 按 `ModelCharacter` / `ModelScene` 契约产出，校验去重后落同一套结构 |
-| 结构化行补全（动作/神态/OS/环境/姿势/选项） | `build_script_lines` 只从原文规则重建；环境/姿势规则层不硬判 | 模型产出 `ScriptLine` / `ModelChoice`；结构化行走门面 `build_script_draft` 的入口仍是预留位 |
+| 结构化行补全（动作/神态/OS/环境/姿势/选项） | `build_script_lines` 只从原文规则重建；环境/姿势规则层不硬判 | 模型在 `lines` 产出 `ScriptLine` 结构化行（`ModelChoice` 转 choice 行并入），经 `AnnotationResult.structured_lines` 带回草稿；模型行优先，规则台词补缺兜底 |
 | 剧本审查 | `RuleReviewer` 离线自检，只标疑点不自动改判 | `LlmReviewer` 逐条复核，写 `changed`/`rejected` 与 `suggested`；编造 line_id 不登记 |
 | 网络 / SDK / key | 无 | 可选 OpenAI 兼容客户端；默认离线，凭证参数 / 环境变量注入，不回显、不进产物 |
 
@@ -111,7 +111,7 @@ JSON 剧情脚本 + asset_manifest + art_requests
 - `ModelCharacter(name, role, personality, relationships)`：角色候选。
 - `ModelScene(name, atmosphere)`：场景候选。
 - `ModelChoice(text, next, conditions, effects, group, option_index)`：选项。
-- `ModelAnnotation(section_id, dialogues, characters, scenes, choices)`：按章节归组。
+- `ModelAnnotation(section_id, dialogues, characters, scenes, choices, structured_lines)`：按章节归组；`structured_lines` 为模型合成的 `ScriptLine` dict 列表（动作 / 神态 / OS / 环境 / 姿势 / 选项），`line_type` 须在八类内，缺省补 `line_id` 与 `source_section`，非法类型 / 空文本行过滤。`choices` 兼容位统一转成 `choice` 剧本行并入。
 
 模型产出落表前过 `is_valid_model_name`：长度 2–12、须含文字字符、命中停用字 / 叙事词即拒、去重；
 其他语种可在调用时传入覆盖后的叙事词 / 停用词表。**该校验只作用于角色名落表，不拦截台词 `speaker` 回填。**
@@ -210,8 +210,8 @@ class MyLlmReviewer(ScriptReviewer):
 ## 8. 现状边界（未接通 / 规则局限，别当成已实现）
 
 - **模型标注 / 模型审查已接通**：`LlmAnnotator` / `LlmReviewer` 经可选 OpenAI 兼容客户端完成归属回填、角色场景落表与逐行审查；默认离线，缺凭证回退规则。
-- **模型直接产出的结构化行**（动作 / 神态 / OS / 环境 / 姿势 / 选项）在门面 `build_script_draft` 链路里还没有自动入口；
-  需外部适配器构造 `ScriptDraft` 后导入。
+- **模型结构化行入口已接通**：模型在 `lines` 产出的动作 / 神态 / OS / 环境 / 姿势 / 选项行经标注器带回 `ScriptDraft`，模型行优先、规则台词补缺兜底；
+  多选择组（一个节点挂多组选项）、环境 / 姿势行向下游节点的演出落地仍属后续专项。
 - **规则归属局限**：散文中罕见人名、第一人称说话人、跨句指代、非中文称谓多靠正则与就近窗口，覆盖不到即留空；
   规则词表可在构造 `BriefExtractor` 时覆盖，但通用语义理解不在规则层承诺范围。
 - **白板角色**：一键导入时，剧本里出现过但角色表未登记的说话人会自动补一张占位角色卡（`notes` 标注"白板占位，待模型/人工补角色卡"），
