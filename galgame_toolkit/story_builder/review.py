@@ -17,18 +17,20 @@
 
 解耦约束
 --------
-审查器接口 :class:`ScriptReviewer` 可替换：规则实现离线兜底，模型适配器由外部
-自写接入（库内不内置厂商 SDK、不持 key、不发网络请求）。审查记录与剧本结构
-分离，下游生成只依赖 :class:`ReviewPass` 的状态与建议。
+审查器接口 :class:`ScriptReviewer` 可替换：规则实现离线兜底，模型适配器经可选
+OpenAI 兼容客户端接入（配置驱动、默认离线，凭证不回显，缺凭证回退规则自检）。
+审查记录与剧本结构分离，下游生成只依赖 :class:`ReviewPass` 的状态与建议。
 """
 
 from __future__ import annotations
 
+import json
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any
 
 from .draft import ScriptDraft
+from .llm_client import LlmClientError, OpenAiCompatibleClient
 from .scriptline import LINE_CHOICE, LINE_DIALOGUE, ScriptLine, is_valid_line_type
 
 # ---------- 审查原则（剧本情景表达） ----------
@@ -341,23 +343,113 @@ class RuleReviewer(ScriptReviewer):
 
 
 class LlmReviewer(ScriptReviewer):
-    """模型审查器占位。
+    """模型审查器：经 OpenAI 兼容客户端逐条复核格式化剧本。
 
-    真实接入时继承本类或直接实现 :class:`ScriptReviewer`：按
-    :data:`REVIEW_CRITERIA` 逐条复核，对需改判的行写 ``changed`` 状态与
-    ``suggested``（仅可覆盖行字段），不采纳的行写 ``rejected``。模型产出经
-    合法性校验后再落回剧本；库内不内置模型调用与 API key，本占位不发网络请求。
+    接入方式与 :class:`LlmAnnotator` 一致：构造时注入客户端，不传则按环境变量
+    默认配置；未配置凭证时 :meth:`review` 抛 :class:`LlmClientError`，由调用方
+    回退规则自检。模型产出经合法性校验后再落回 :class:`ReviewPass`：
+
+    - ``confirmed`` 通过保留原行；``changed`` 按 ``suggested`` 改判（仅可覆盖行字段）；
+    - ``rejected`` 不采纳剔除；``pending`` 存疑交人工复核；
+    - 模型编造的不存在 ``line_id`` 不予登记。
     """
 
+    def __init__(self, client: OpenAiCompatibleClient | None = None) -> None:
+        self._client = client
+
     def review(self, draft: ScriptDraft) -> ReviewPass:
-        raise NotImplementedError(
-            "LlmReviewer 为占位：请外部实现 ScriptReviewer 适配器后传入；"
-            "库内不内置模型调用与 API key。"
+        if self._client is None or not self._client.has_credentials():
+            raise LlmClientError(
+                "未配置 LLM 凭证：请注入带凭证的 OpenAiCompatibleClient，"
+                "或回退 RuleReviewer 规则自检。"
+            )
+        messages = self._build_messages(draft)
+        raw = self._client.chat(messages)
+        reviews = self._parse_reviews(raw)
+
+        review_pass = ReviewPass(draft_title=draft.title, reviewer_kind="model")
+        known_ids = {line.line_id for line in draft.all_lines()}
+        for item in reviews:
+            if not isinstance(item, dict):
+                continue
+            line_id = str(item.get("line_id", ""))
+            if line_id not in known_ids:
+                continue
+            status = str(item.get("status", REVIEW_PENDING))
+            if status not in REVIEW_STATUSES:
+                status = REVIEW_PENDING
+            suggested = {
+                key: value
+                for key, value in (item.get("suggested") or {}).items()
+                if key in _SUGGESTABLE_FIELDS
+            }
+            review_pass.review_line(
+                line_id,
+                status=status,
+                notes=str(item.get("notes", "")),
+                reviewer="model",
+                suggested=suggested,
+                criteria=list(item.get("criteria") or []),
+            )
+        return review_pass
+
+    # ---------- 报文构造与解析 ----------
+
+    @staticmethod
+    def _build_messages(draft: ScriptDraft) -> list[dict[str, Any]]:
+        """构造审查请求消息：审查原则 + 剧本逐行清单与输出结构。"""
+
+        system = (
+            "你是 Galgame 剧本审查助手。按剧本情景表达逐条复核结构化行："
+            "台词须为角色口头说出，旁白只做场景 / 情节交代，动作 / 神态 / OS "
+            "拆成独立行并挂角色，归属须符合上下文。状态取值：confirmed 通过；"
+            "changed 需改判并在 suggested 写允许字段；rejected 不采纳剔除；"
+            "pending 存疑待人工。suggested 只能含 line_type / speaker / text / "
+            "parenthetical / target。"
         )
+        lines: list[str] = []
+        for line in draft.all_lines():
+            parenthetical = f"（{line.parenthetical}）" if line.parenthetical else ""
+            lines.append(f"{line.line_id} [{line.line_type}] {line.speaker}: {line.text}{parenthetical}")
+        user = (
+            "请逐条复核下列剧本行，输出结构：\n"
+            '{"reviews": [{"line_id": "行 id", "status": "confirmed", '
+            '"notes": "意见", "suggested": {"speaker": "..."}, "criteria": []}]}\n\n'
+            + "\n".join(lines)
+        )
+        return [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ]
+
+    @staticmethod
+    def _parse_reviews(raw: str) -> list[dict[str, Any]]:
+        """解析模型审查 JSON，剥离代码围栏并容错顶层列表 / 字典。"""
+
+        text = raw.strip()
+        if text.startswith("```"):
+            text = text.strip("`")
+            if text.lstrip().lower().startswith("json"):
+                text = text.lstrip()[4:].lstrip()
+        first, last = text.find("{"), text.rfind("}")
+        if first < 0 or last <= first:
+            raise LlmClientError("模型返回未包含可解析的 JSON 对象。")
+        try:
+            payload = json.loads(text[first : last + 1])
+        except json.JSONDecodeError as exc:
+            raise LlmClientError(f"模型审查输出不是合法 JSON：{exc}") from exc
+
+        if isinstance(payload, list):
+            entries = payload
+        elif isinstance(payload, dict):
+            entries = payload.get("reviews") or []
+        else:
+            entries = []
+        return [item for item in entries if isinstance(item, dict)]
 
 
 def create_reviewer(kind: str = "rule") -> ScriptReviewer:
-    """按名称创建审查器。``rule`` 离线规则自检；``llm`` 占位待外部实现。"""
+    """按名称创建审查器。``rule`` 离线规则自检；``llm`` 为 OpenAI 兼容模型适配。"""
 
     if kind == "rule":
         return RuleReviewer()

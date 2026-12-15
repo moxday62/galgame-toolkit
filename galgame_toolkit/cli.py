@@ -214,7 +214,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--annotator",
         default="rule",
         choices=["rule", "llm", "hybrid"],
-        help="台词归属/角色标注器：rule 离线规则（默认）；llm 占位待外部实现；hybrid 规则兜底+模型补位",
+        help="台词归属/角色标注器：rule 离线规则（默认）；llm 模型适配（凭证经环境变量注入）；hybrid 规则兜底+模型补位",
     )
 
     draft_parser = subparsers.add_parser("novel-draft", help="生成可审查的批量格式化剧本（章节+有序结构化行）")
@@ -226,7 +226,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--annotator",
         default="rule",
         choices=["rule", "llm", "hybrid"],
-        help="台词归属/角色标注器：rule 离线规则（默认）；llm 占位待外部实现；hybrid 规则兜底+模型补位",
+        help="台词归属/角色标注器：rule 离线规则（默认）；llm 模型适配（凭证经环境变量注入）；hybrid 规则兜底+模型补位",
     )
 
     build_parser = subparsers.add_parser("draft-build", help="审查确认后从格式化剧本一键生成章节与对话框脚本")

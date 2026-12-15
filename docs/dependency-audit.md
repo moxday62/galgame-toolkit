@@ -45,6 +45,25 @@
 1. ~~可选：抽象渲染/场景接口，便于接入 Web/Godot/Unity 后端~~（0.15.13 已落地为 `SceneSource` / `SceneBuilder` 协议；真实跨引擎后端接入仍属后续专项）。
 2. 复核 `assets/` 与 `rig/` 之间的兄弟层引用：probe 已方法内惰性加载，rig 包级已惰性导出，方向合规（L1 平级纯解析），无需下沉。
 
+## 本轮落地结果（0.15.30）
+
+**改动**
+
+- 隔离 LLM 客户端 \story_builder/llm_client.py\：\LlmConfig\ 从参数 / 环境变量读端点、凭证、模型；\OpenAiCompatibleClient.chat\ 走 OpenAI 兼容 chat/completions，传输层可注入（离线测试 / 换厂商 / 对接自建兼容端点）；标准库 urllib，无第三方依赖；凭证不回显、不进产物。
+- 接通 \LlmAnnotator\：构造标注消息、剥离代码围栏解析模型 JSON，按 section_id + 台词文本回填说话人，角色名过 \is_valid_model_name\ 校验去重后落角色卡 / 场景卡；未配置凭证时抛 \LlmClientError\，由调用方回退规则兜底。
+- 接通 \LlmReviewer\：打包剧本逐行生成审查消息，解析逐行 \status / notes / suggested / criteria\ 登记 \ReviewPass\；建议字段过滤为可覆盖行字段；模型编造的不存在 line_id 不予登记。
+- 环境变量：\TOOLKIT_LLM_BASE_URL\ / \OPENAI_BASE_URL\（端点）、\TOOLKIT_LLM_API_KEY\ / \OPENAI_API_KEY\（凭证）、\TOOLKIT_LLM_MODEL\ / \OPENAI_MODEL\（模型）；参数优先、环境变量兜底。
+
+**自测**
+
+- 全量回归 **250 项通过、0 失败、17 跳过**（247 + 3 新夹具）；分层扫描总相对导入 301 条、反向/可疑 78，新增引用均为 story_builder 内聚 L2→L2，无新增 L1/L0→L2 反向边。
+- 新增用例：mock 传输标注归属回填与角色场景落表、mock 传输审查逐行结论回填与编造 id 拦截、无凭证客户端 / 审查器抛错。
+
+**自评**
+
+- 已达成：模型标注 / 审查两条路径真实可跑，配置驱动、默认离线，规则兜底链路不受影响；外部可自写传输或适配器替换。
+- 未达成（后续）：模型直接产出结构化行（动作 / 神态 / OS / 环境 / 姿势 / 选项）走门面 \uild_script_draft\ 的入口；多选择组；环境 / 姿势行演出落地；按本段出场角色收窄角色表；其余 P2 占位同 0.15.27。
+
 ## 本轮落地结果（0.15.29）
 
 **改动**

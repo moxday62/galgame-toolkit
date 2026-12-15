@@ -1160,6 +1160,7 @@ def test_annotator_factory_and_llm_placeholder() -> None:
     from galgame_toolkit.story_builder import (
         HybridAnnotator,
         LlmAnnotator,
+        LlmClientError,
         RuleAnnotator,
         create_annotator,
     )
@@ -1167,21 +1168,150 @@ def test_annotator_factory_and_llm_placeholder() -> None:
     rule = create_annotator("rule")
     assert_true(isinstance(rule, RuleAnnotator), "工厂 rule 应返回规则标注器")
     llm = create_annotator("llm")
-    assert_true(isinstance(llm, LlmAnnotator), "工厂 llm 应返回 LLM 占位标注器")
+    assert_true(isinstance(llm, LlmAnnotator), "工厂 llm 应返回 LLM 标注器")
     hybrid = create_annotator("hybrid")
     assert_true(isinstance(hybrid, HybridAnnotator), "工厂 hybrid 应返回混合标注器")
 
+    # 未注入凭证客户端时，标注走明确错误，由调用方回退规则兜底。
     doc = NovelParser().parse_text("第一章 开端\n四叔说：“请坐。”\n", "占位")
     try:
         llm.annotate(doc.sections)
-        assert_true(False, "LLM 占位标注器应抛 NotImplementedError")
-    except NotImplementedError:
+        assert_true(False, "无凭证 LLM 标注器应抛 LlmClientError")
+    except LlmClientError:
         pass
 
     try:
         create_annotator("unknown")
         assert_true(False, "未知标注器类型应抛 ValueError")
     except ValueError:
+        pass
+
+
+def test_llm_annotator_with_mock_transport() -> None:
+    import json as _json
+    from galgame_toolkit.story_builder import (
+        LlmAnnotator,
+        LlmConfig,
+        NovelParser,
+        OpenAiCompatibleClient,
+    )
+
+    payload = {
+        "sections": [
+            {
+                "section_id": "section_001",
+                "dialogues": [
+                    {"speaker": "四叔", "text": "请坐。"},
+                    {"speaker": "林晚", "text": "我这回是来告别的。"},
+                ],
+                "characters": [
+                    {"name": "四叔", "role": "support", "personality": ["沉稳"], "relationships": ["长辈"]},
+                    {"name": "林晚", "role": "deuteragonist", "personality": ["克制"], "relationships": []},
+                ],
+                "scenes": [{"name": "老屋堂屋", "atmosphere": "日常"}],
+                "choices": [],
+            }
+        ]
+    }
+    # 模型输出常带 ```json 围栏，解析层应剥离后再取对象。
+    content = "```json\n" + _json.dumps(payload, ensure_ascii=False) + "\n```"
+
+    def transport(_request: dict) -> dict:
+        return {"choices": [{"message": {"content": content}}]}
+
+    config = LlmConfig(endpoint="http://127.0.0.1", api_key="test-key", model="mock")
+    client = OpenAiCompatibleClient(config=config, transport=transport)
+    annotator = LlmAnnotator(client=client)
+
+    doc = NovelParser().parse_text(
+        "第一章 开端\n四叔说：“请坐。”\n“我这回是来告别的。”\n", "占位"
+    )
+    result = annotator.annotate(doc.sections)
+
+    names = {character.name for character in result.characters}
+    assert_true({"四叔", "林晚"} <= names, "模型抽到的角色应落表")
+    assert_true(any(scene.name == "老屋堂屋" for scene in result.scenes), "模型抽到的场景应落表")
+    dialogues = doc.sections[0].dialogues
+    assert_true(dialogues[0].speaker == "四叔", "首条台词应归属四叔")
+    assert_true(dialogues[1].speaker == "林晚", "次条台词应归属林晚")
+
+
+def test_llm_reviewer_with_mock_transport() -> None:
+    import json as _json
+    from galgame_toolkit.story_builder import (
+        DraftChapter,
+        LlmConfig,
+        LlmReviewer,
+        OpenAiCompatibleClient,
+        ScriptDraft,
+    )
+    from galgame_toolkit.story_builder.scriptline import ScriptLine
+
+    payload = {
+        "reviews": [
+            {"line_id": "d__000", "status": "changed", "notes": "归属应改为林晚",
+             "suggested": {"speaker": "林晚"}, "criteria": ["speaker_match"]},
+            {"line_id": "d__001", "status": "confirmed", "notes": "台词成立", "suggested": {}, "criteria": []},
+            {"line_id": "d__999", "status": "rejected", "notes": "编造", "suggested": {}, "criteria": []},
+        ]
+    }
+
+    def transport(_request: dict) -> dict:
+        return {"choices": [{"message": {"content": _json.dumps(payload, ensure_ascii=False)}}]}
+
+    config = LlmConfig(endpoint="http://127.0.0.1", api_key="test-key", model="mock")
+    client = OpenAiCompatibleClient(config=config, transport=transport)
+    reviewer = LlmReviewer(client=client)
+
+    draft = ScriptDraft(
+        title="审查例",
+        chapters=[DraftChapter(
+            chapter_id="p1",
+            title="第一章",
+            lines=[
+                ScriptLine(line_id="d__000", line_type="dialogue", speaker="甲", text="台词一"),
+                ScriptLine(line_id="d__001", line_type="dialogue", speaker="乙", text="台词二"),
+            ],
+        )],
+    )
+    review_pass = reviewer.review(draft)
+
+    first = review_pass.get("d__000")
+    assert_true(first is not None and first.status == "changed", "首行应记为改判")
+    assert_true(first.suggested.get("speaker") == "林晚", "改判建议应回填说话人")
+    second = review_pass.get("d__001")
+    assert_true(second is not None and second.status == "confirmed", "次行应记为通过")
+    assert_true(review_pass.get("d__999") is None, "编造行 id 不应登记")
+
+
+def test_llm_client_missing_credentials_raises() -> None:
+    from galgame_toolkit.story_builder import (
+        DraftChapter,
+        LlmClientError,
+        LlmConfig,
+        LlmReviewer,
+        OpenAiCompatibleClient,
+        ScriptDraft,
+    )
+
+    config = LlmConfig(endpoint="http://127.0.0.1", api_key=None, model="mock")
+    client = OpenAiCompatibleClient(config=config)
+    try:
+        client.chat([{"role": "user", "content": "hi"}])
+        assert_true(False, "无凭证客户端 chat 应抛 LlmClientError")
+    except LlmClientError:
+        pass
+
+    # 审查器在无凭证时同样抛错，不静默退化为规则。
+    empty_draft = ScriptDraft(
+        title="空例",
+        chapters=[DraftChapter(chapter_id="p1", title="第一章", lines=[])],
+    )
+    reviewer = LlmReviewer()
+    try:
+        reviewer.review(empty_draft)
+        assert_true(False, "无凭证审查器应抛 LlmClientError")
+    except LlmClientError:
         pass
 
 
@@ -5328,6 +5458,9 @@ def main() -> None:
         test_adapter_whiteboard_character_registered,
         test_annotator_rule_injection_matches_default,
         test_annotator_factory_and_llm_placeholder,
+        test_llm_annotator_with_mock_transport,
+        test_llm_reviewer_with_mock_transport,
+        test_llm_client_missing_credentials_raises,
         test_annotator_kind_string_passes_through_facade,
         test_hybrid_annotator_falls_back_to_rule_without_model,
         test_hybrid_merge_prefers_model_and_fills_rule,

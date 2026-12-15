@@ -5,8 +5,9 @@
 
 ## 1. 一句话定位
 
-本工具库是一组**解耦的小工具积木**：规则兜底链路离线可跑，模型（LLM）适配链路只留了抽象接口与数据契约，
-**真实模型调用由外部自写适配器接入**。库内不内置厂商 SDK、不持有 API key、不在引擎循环里发网络请求。
+本工具库是一组**解耦的小工具积木**：规则兜底链路离线可跑；模型（LLM）适配链路提供可选的 OpenAI 兼容
+客户端，**配置驱动、默认离线**——凭证只从参数或环境变量读取，不写进代码与产物，缺凭证时回退规则兜底，
+规则链路不受影响。库内不内置厂商 SDK、不持有随包 key，也不在引擎循环里强制发网络请求。
 
 两条路径填写**同一套中间结构**（`CharacterBrief` / `SceneBrief` / `ScriptLine` / `StoryScript`），
 下游 builder / adapter / exporter 不感知标注来源，可以按需要替换规则、模型或混合适配器。
@@ -20,7 +21,7 @@
 SourceDocument ── sections[].dialogues[]          (台词切分，speaker 暂为空)
    │  TextAnnotator.annotate(sections)          (annotator.py / brief.py)
    │  · 规则：RuleAnnotator（离线兜底，可跑）
-   │  · 模型：外部实现 TextAnnotator 注入（库内 LlmAnnotator 为占位）
+   │  · 模型：LlmAnnotator（OpenAI 兼容客户端，凭证经参数 / 环境变量注入）
    ▼
 StoryOutline ── characters[] / scenes[] / plot_points[]
    │  OutlineBuilder.build                       (builder.py)
@@ -28,7 +29,7 @@ StoryOutline ── characters[] / scenes[] / plot_points[]
 ScriptDraft ── chapters[].lines[]（有序结构化行，可序列化 JSON 往返）  (draft.py / scriptline.py)
    │  ScriptReviewer.review(draft)              (review.py)
    │  · 规则：RuleReviewer（离线自检，可跑）
-   │  · 模型：外部实现 ScriptReviewer 注入（库内 LlmReviewer 为占位）
+   │  · 模型：LlmReviewer（OpenAI 兼容客户端，凭证经参数 / 环境变量注入）
    ▼
 ReviewPass ── 逐行状态 / 意见 / 改判建议
    │  ReviewPass.apply_to_draft → 确认后回写剧本
@@ -46,17 +47,17 @@ JSON 剧情脚本 + asset_manifest + art_requests
 
 ## 3. 两条路径对照（先看这张表，最容易误解）
 
-| 环节 | 规则路径（现状可跑） | 模型路径（现状占位，需外部实现） |
+| 环节 | 规则路径（现状可跑） | 模型路径（现状可跑，可选客户端） |
 |---|---|---|
-| 台词归属 speaker | `RuleAnnotator` + `BriefExtractor`：称谓表 + 言说动词正则 + 就近窗口；覆盖不到留空 | 外部实现 `TextAnnotator.annotate`，回填 `section.dialogues[].speaker` |
-| 角色 / 场景抽取 | 规则抽称谓与场景，落 `CharacterBrief` / `SceneBrief` | 外部适配器按 `ModelCharacter` / `ModelScene` 契约产出，落同一套结构 |
-| 结构化行补全（动作/神态/OS/环境/姿势/选项） | `build_script_lines` 只从原文规则重建；环境/姿势规则层不硬判 | 模型产出 `ScriptLine` / `ModelChoice`，经外部适配器写入 `ScriptDraft` |
-| 剧本审查 | `RuleReviewer` 离线自检，只标疑点不自动改判 | 外部实现 `ScriptReviewer.review`，写 `changed`/`rejected` 与 `suggested` |
-| 网络 / SDK / key | 无 | 库内一律不内置；凭证由调用方经配置或环境变量注入 |
+| 台词归属 speaker | `RuleAnnotator` + `BriefExtractor`：称谓表 + 言说动词正则 + 就近窗口；覆盖不到留空 | `LlmAnnotator` 经 OpenAI 兼容客户端回填 `section.dialogues[].speaker`；不确定留空 |
+| 角色 / 场景抽取 | 规则抽称谓与场景，落 `CharacterBrief` / `SceneBrief` | `LlmAnnotator` 按 `ModelCharacter` / `ModelScene` 契约产出，校验去重后落同一套结构 |
+| 结构化行补全（动作/神态/OS/环境/姿势/选项） | `build_script_lines` 只从原文规则重建；环境/姿势规则层不硬判 | 模型产出 `ScriptLine` / `ModelChoice`；结构化行走门面 `build_script_draft` 的入口仍是预留位 |
+| 剧本审查 | `RuleReviewer` 离线自检，只标疑点不自动改判 | `LlmReviewer` 逐条复核，写 `changed`/`rejected` 与 `suggested`；编造 line_id 不登记 |
+| 网络 / SDK / key | 无 | 可选 OpenAI 兼容客户端；默认离线，凭证参数 / 环境变量注入，不回显、不进产物 |
 
-> ⚠️ **不要把"库里有 `LlmAnnotator` / `LlmReviewer`"理解成"已经能调模型"**：这两个类的 `annotate` / `review`
-> 直接 `raise NotImplementedError`。`create_annotator("llm")` 一调用就抛错；`HybridAnnotator()` 未注入模型时
-> 退化为纯规则兜底。命令行 `--annotator` 只能传类型名，**无法在命令行注入外部适配器实例**；实例注入要走 Python 门面。
+> ⚠️ **模型路径默认离线**：`LlmAnnotator` / `LlmReviewer` 虽已接通，但**未配置凭证时调用会抛 `LlmClientError`**，
+> 由调用方回退规则兜底，规则链路不受影响。`create_annotator("llm")` 工厂只造读环境变量的默认客户端；要注入
+> 带凭证或自定义传输的实例须走 Python 门面。命令行 `--annotator` 只能传类型名，**无法在命令行注入适配器实例**。
 
 ## 4. 核心积木清单
 
@@ -65,6 +66,7 @@ JSON 剧情脚本 + asset_manifest + art_requests
 | `source.py` | 读取、编码回退（UTF-8 BOM → GB18030）、标题识别、台词切分 | `NovelParser`, `SourceDocument`, `SourceSection`, `DialogueLine` | `chapter_pattern` 可注入；解析器可整体替换 |
 | `brief.py` | 规则角色 / 场景 / 说话人抽取与归属 | `BriefExtractor`, `CharacterBrief`, `SceneBrief`, `PlotPoint` | 称谓 / 谓语 / 副词 / 动作动词 / 停用词 / 氛围词表均可构造覆盖 |
 | `annotator.py` | 标注器抽象 + 模型输出契约 | `TextAnnotator`, `RuleAnnotator`, `LlmAnnotator`, `HybridAnnotator`, `create_annotator`, `ModelAnnotation`, `ModelDialogue`, `ModelCharacter`, `ModelScene`, `ModelChoice`, `is_valid_model_name` | 实现 `TextAnnotator` 接口即可替换 |
+| `llm_client.py` | 可选 OpenAI 兼容客户端（配置 / env、传输可注入） | `LlmConfig`, `OpenAiCompatibleClient`, `LlmClientError` | 注入 `transport` 换厂商 / 离线测试；端点 / 模型可配置 |
 | `builder.py` | 大纲构建：剧情点、角色、场景、结构化行 | `OutlineBuilder` | 标注器注入 |
 | `scriptline.py` | 格式化剧本中间表示（八类结构化行） | `ScriptLine`, `LINE_TYPES`, `build_script_lines`, `EXAMPLE_SCRIPT_LINE`, `EXAMPLE_CHOICE_LINE` | 外部可直接构造行 |
 | `draft.py` | 批量格式化剧本容器，JSON 往返 / 校验 / 还原大纲 | `ScriptDraft`, `DraftChapter` | 可外部直接构造导入 |
@@ -123,6 +125,27 @@ JSON 剧情脚本 + asset_manifest + art_requests
 
 ### 6.1 标注适配器（替代 / 补充规则归属）
 
+内置 `LlmAnnotator` 已按 OpenAI 兼容 `chat/completions` 协议接通；对接自建或其他兼容端点时，
+构造 `LlmConfig` 注入客户端即可，不必自写适配器。凭证读取优先级：构造参数 > 环境变量：
+
+- 端点：`TOOLKIT_LLM_BASE_URL` → `OPENAI_BASE_URL`；
+- 凭证：`TOOLKIT_LLM_API_KEY` → `OPENAI_API_KEY`；
+- 模型：`TOOLKIT_LLM_MODEL` → `OPENAI_MODEL`。
+
+```python
+from galgame_toolkit.story_builder import (
+    LlmAnnotator, LlmConfig, OpenAiCompatibleClient,
+    TextAnnotator, AnnotationResult, SourceSection,
+)
+
+# 复用内置客户端：参数优先，缺省回退环境变量
+client = OpenAiCompatibleClient(LlmConfig(endpoint="http://127.0.0.1:8000/v1",
+                                           api_key="…", model="my-model"))
+annotator = LlmAnnotator(client=client)
+```
+
+只有协议报文与 OpenAI 兼容协议不同时，才需要自写 `TextAnnotator`：
+
 ```python
 from galgame_toolkit.story_builder import TextAnnotator, AnnotationResult, SourceSection
 
@@ -152,6 +175,8 @@ annotator = HybridAnnotator(fallback=RuleAnnotator(), model=MyLlmAnnotator())
 
 ### 6.2 审查适配器（模型逐条复核剧本）
 
+内置 `LlmReviewer` 已接通同一套 OpenAI 兼容客户端；协议不同时才自写 `ScriptReviewer`：
+
 ```python
 from galgame_toolkit.story_builder import ScriptReviewer, ReviewPass, ScriptDraft
 
@@ -179,13 +204,13 @@ class MyLlmReviewer(ScriptReviewer):
 | 跑一轮剧本审查 | `review_script_draft(draft, reviewer=...)` | （随 `novel-draft --review` 输出） |
 | 审查确认后一键生成 | `generate_from_draft(draft, review_pass=..., confirmed_only=...)` | `draft-build <draft.json> [--review <review.json>] --out <script.json> [--include-pending]` |
 
-- CLI `--annotator` / `--reviewer` 缺省均为规则实现；传 `llm` 会落到占位类并在调用时抛错。
+- CLI `--annotator` / `--reviewer` 缺省均为规则实现；传 `llm` 落到模型适配类，未配置凭证时抛 `LlmClientError`，由调用方回退规则兜底。CLI 无法注入带凭证 / 自定义传输的客户端实例。
 - `draft-build --include-pending` 保留未确认 / 待复核行；缺省只生成已确认或已改判的行。
 
 ## 8. 现状边界（未接通 / 规则局限，别当成已实现）
 
-- **模型标注 / 模型审查是占位**：真实回填、真实 prompt、真实模型回填结构化行均未在库内实现。
-- **模型直接产出的结构化行**（动作 / 神态 / OS / 环境 / 姿势 / 选项）在门面 `build_script_draft` 链路里没有自动入口；
+- **模型标注 / 模型审查已接通**：`LlmAnnotator` / `LlmReviewer` 经可选 OpenAI 兼容客户端完成归属回填、角色场景落表与逐行审查；默认离线，缺凭证回退规则。
+- **模型直接产出的结构化行**（动作 / 神态 / OS / 环境 / 姿势 / 选项）在门面 `build_script_draft` 链路里还没有自动入口；
   需外部适配器构造 `ScriptDraft` 后导入。
 - **规则归属局限**：散文中罕见人名、第一人称说话人、跨句指代、非中文称谓多靠正则与就近窗口，覆盖不到即留空；
   规则词表可在构造 `BriefExtractor` 时覆盖，但通用语义理解不在规则层承诺范围。
@@ -211,4 +236,5 @@ A：已修正——主干叙述节点 `speaker` 恒为"旁白"；本段首个归
 A：已补白板角色自动登记；若仍缺失，检查是否走了外部直接构造的 `ScriptDraft`，其 `characters` 需与 `chapters[].lines[].speaker` 对齐。
 
 **Q：库内置了哪个模型 / 用什么 key？**
-A：都没有。库内不内置厂商 SDK、不持 key、不发网络请求；模型接入是外部适配器的职责。
+A：不随包内置任何模型与 key。库内只提供可选 OpenAI 兼容客户端，默认离线；凭证由调用方经参数或环境变量注入，
+不回显、不进产物。未配置凭证时标注 / 审查回退规则兜底，规则链路不受影响。

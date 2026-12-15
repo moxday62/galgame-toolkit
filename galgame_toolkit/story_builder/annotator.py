@@ -1,9 +1,10 @@
 """文本标注器抽象与模型标注契约。
 
-规则实现是默认的离线兜底；模型（LLM）实现由外部自写适配器接入——库内不内置厂商
-SDK、不持有 API key、也不把模型调用写进引擎循环。两条路径都填写同一套中间结构
-（``CharacterBrief`` / ``SceneBrief`` / ``DialogueLine``），下游 builder 与 adapter
-不感知标注来源，可按需要替换规则、模型或混合适配器。
+规则实现是默认的离线兜底；模型（LLM）实现经可选的 OpenAI 兼容客户端接入，
+配置驱动、默认离线：凭证只从参数或环境变量读取，不写进代码与产物，缺凭证时回退
+规则兜底。两条路径都填写同一套中间结构（``CharacterBrief`` / ``SceneBrief`` /
+``DialogueLine``），下游 builder 与 adapter 不感知标注来源，可按需要替换规则、
+模型或混合适配器。
 
 模型标注契约
 ------------
@@ -36,6 +37,7 @@ SDK、不持有 API key、也不把模型调用写进引擎循环。两条路径
 
 from __future__ import annotations
 
+import json
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any
@@ -47,6 +49,7 @@ from .brief import (
     CharacterBrief,
     SceneBrief,
 )
+from .llm_client import LlmClientError, OpenAiCompatibleClient
 from .source import SourceSection
 
 
@@ -171,25 +174,241 @@ class RuleAnnotator(TextAnnotator):
 
 
 class LlmAnnotator(TextAnnotator):
-    """LLM 标注器占位。
+    """LLM 标注器：经 OpenAI 兼容客户端把原文交模型做归属与角色 / 场景抽取。
 
-    真实接入时继承本类或直接实现 :class:`TextAnnotator`：
+    接入方式：
 
-    1. 按 :class:`ModelDialogue` / :class:`ModelCharacter` / :class:`ModelScene` /
-       :class:`ModelChoice` 组织模型输出，回填 ``DialogueLine.speaker`` 并构造
-       ``CharacterBrief`` / ``SceneBrief``，选项按 ``group`` 成组登记；
-    2. 模型产出经 :func:`is_valid_model_name` 校验、去重与停用词过滤后落表，
-       不直接采信；归属不确定的台词留空交人工复核。
+    - 构造时注入 :class:`OpenAiCompatibleClient`；不传则按环境变量默认配置构造；
+    - 未配置凭证时 :meth:`annotate` 抛 :class:`LlmClientError`，由调用方回退规则兜底；
+    - 模型产出先过 :func:`is_valid_model_name` 校验、去重与停用词过滤再落表，
+      归属不确定的台词留空，不伪造角色。
 
-    库内不内置厂商 SDK、不把模型调用写进引擎循环，API key 由调用方通过配置
-    或环境变量注入；本占位实现不做任何网络请求。
+    模型补全的对话选项（:class:`ModelChoice`）解析进 :class:`ModelAnnotation`
+    暂存；当前不分支口径下选项落表入口仍是预留位，待分支剧情链路接通后回填。
     """
 
+    def __init__(
+        self,
+        client: OpenAiCompatibleClient | None = None,
+        extractor: BriefExtractor | None = None,
+    ) -> None:
+        self._client = client
+        self._extractor = extractor or BriefExtractor()
+
     def annotate(self, sections: list[SourceSection]) -> AnnotationResult:
-        raise NotImplementedError(
-            "LlmAnnotator 为占位：请外部实现 TextAnnotator 适配器后传入；"
-            "库内不内置模型调用与 API key。"
+        if self._client is None or not self._client.has_credentials():
+            raise LlmClientError(
+                "未配置 LLM 凭证：请注入带凭证的 OpenAiCompatibleClient，"
+                "或回退 RuleAnnotator 规则兜底。"
+            )
+        messages = self._build_messages(sections)
+        raw = self._client.chat(messages)
+        annotations = self._parse_annotations(raw)
+        self._backfill(sections, annotations)
+        characters, scenes = self._build_briefs(sections, annotations)
+        return AnnotationResult(characters=characters, scenes=scenes)
+
+    # ---------- 报文构造与解析 ----------
+
+    @staticmethod
+    def _build_messages(sections: list[SourceSection]) -> list[dict[str, Any]]:
+        """构造标注请求消息：系统约束 + 各章节原文与输出结构要求。"""
+
+        system = (
+            "你是小说改编 Galgame 剧本的标注助手。按章节归组完成台词归属、"
+            "角色抽取与场景抽取，只输出约定的 JSON。归属不确定的台词 speaker "
+            "留空字符串，不要伪造角色名；角色名须为可读称谓（2–12 字符，含字母"
+            "或文字），不要把叙述词、状语、动作短语当成角色。"
         )
+        blocks: list[str] = []
+        for section in sections:
+            blocks.append(
+                f"章节 {section.section_id}《{section.title}》\n原文：\n{section.text}"
+            )
+        user = (
+            "请按下列章节原文标注，输出结构：\n"
+            "{\n"
+            '  "sections": [\n'
+            "    {\n"
+            '      "section_id": "章节 id",\n'
+            '      "dialogues": [{"speaker": "说话人或空串", "text": "台词原文"}],\n'
+            '      "characters": [{"name": "角色名", "role": "support", '
+            '"personality": [], "relationships": []}],\n'
+            '      "scenes": [{"name": "场景名", "atmosphere": "日常"}],\n'
+            '      "choices": [{"text": "选项", "next": "", "conditions": [], '
+            '"effects": {}, "group": "", "option_index": 0}]\n'
+            "    }\n"
+            "  ]\n}\n\n"
+            + "\n\n".join(blocks)
+        )
+        return [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ]
+
+    @staticmethod
+    def _parse_annotations(raw: str) -> list[ModelAnnotation]:
+        """解析模型 JSON 输出，剥离代码围栏并容错顶层列表 / 字典。"""
+
+        text = raw.strip()
+        if text.startswith("```"):
+            text = text.strip("`")
+            if text.lstrip().lower().startswith("json"):
+                text = text.lstrip()[4:].lstrip()
+        first, last = text.find("{"), text.rfind("}")
+        if first < 0 or last <= first:
+            raise LlmClientError("模型返回未包含可解析的 JSON 对象。")
+        try:
+            payload = json.loads(text[first : last + 1])
+        except json.JSONDecodeError as exc:
+            raise LlmClientError(f"模型标注输出不是合法 JSON：{exc}") from exc
+
+        if isinstance(payload, list):
+            entries = payload
+        elif isinstance(payload, dict):
+            entries = payload.get("sections") or []
+        else:
+            entries = []
+
+        annotations: list[ModelAnnotation] = []
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            section_id = str(entry.get("section_id", "")).strip()
+            if not section_id:
+                continue
+            dialogues = [
+                ModelDialogue(
+                    speaker=str(item.get("speaker", "")).strip(),
+                    text=str(item.get("text", "")).strip(),
+                )
+                for item in entry.get("dialogues", [])
+                if isinstance(item, dict)
+            ]
+            characters = [
+                ModelCharacter(
+                    name=str(item.get("name", "")).strip(),
+                    role=str(item.get("role", "support")).strip() or "support",
+                    personality=[str(x) for x in item.get("personality", [])],
+                    relationships=[str(x) for x in item.get("relationships", [])],
+                )
+                for item in entry.get("characters", [])
+                if isinstance(item, dict)
+            ]
+            scenes = [
+                ModelScene(
+                    name=str(item.get("name", "")).strip(),
+                    atmosphere=str(item.get("atmosphere", "日常")).strip() or "日常",
+                )
+                for item in entry.get("scenes", [])
+                if isinstance(item, dict)
+            ]
+            choices = [
+                ModelChoice(
+                    text=str(item.get("text", "")).strip(),
+                    next=str(item.get("next") or "") or None,
+                    conditions=list(item.get("conditions", [])),
+                    effects=dict(item.get("effects", {})),
+                    group=str(item.get("group", "")).strip(),
+                    option_index=int(item.get("option_index", -1)),
+                )
+                for item in entry.get("choices", [])
+                if isinstance(item, dict)
+            ]
+            annotations.append(
+                ModelAnnotation(
+                    section_id=section_id,
+                    dialogues=dialogues,
+                    characters=characters,
+                    scenes=scenes,
+                    choices=choices,
+                )
+            )
+        return annotations
+
+    # ---------- 归属回填与简报落表 ----------
+
+    @staticmethod
+    def _norm(text: str) -> str:
+        return "".join(text.split())
+
+    def _backfill(
+        self,
+        sections: list[SourceSection],
+        annotations: list[ModelAnnotation],
+    ) -> None:
+        """按 section_id + 台词文本把模型判定的说话人回填到原台词。"""
+
+        by_id = {section.section_id: section for section in sections}
+        for annotation in annotations:
+            section = by_id.get(annotation.section_id)
+            if section is None:
+                continue
+            existing = {self._norm(dialogue.text): dialogue for dialogue in section.dialogues}
+            for dialogue in annotation.dialogues:
+                target = existing.get(self._norm(dialogue.text))
+                if target is not None:
+                    target.speaker = dialogue.speaker
+
+    def _build_briefs(
+        self,
+        sections: list[SourceSection],
+        annotations: list[ModelAnnotation],
+    ) -> tuple[list[CharacterBrief], list[SceneBrief]]:
+        """把模型角色 / 场景候选校验去重后落成角色卡与场景卡。"""
+
+        characters: dict[str, CharacterBrief] = {}
+        scenes: dict[str, SceneBrief] = {}
+        by_id = {section.section_id: section for section in sections}
+
+        for annotation in annotations:
+            section = by_id.get(annotation.section_id)
+            if section is None:
+                continue
+
+            for model_char in annotation.characters:
+                name = model_char.name.strip()
+                if not is_valid_model_name(name):
+                    continue
+                character_id = BriefExtractor._slug(name)
+                if character_id in characters:
+                    if annotation.section_id not in characters[character_id].source_section_ids:
+                        characters[character_id].source_section_ids.append(annotation.section_id)
+                    continue
+                lines = [
+                    dialogue.text
+                    for dialogue in section.dialogues
+                    if dialogue.speaker == name
+                ]
+                characters[character_id] = CharacterBrief(
+                    character_id=character_id,
+                    name=name,
+                    role=model_char.role,
+                    personality=list(model_char.personality),
+                    relationships=list(model_char.relationships),
+                    source_section_ids=[annotation.section_id],
+                    speaker_lines=lines,
+                    notes=["模型抽取，需人工复核姓名与关系"],
+                )
+
+            for model_scene in annotation.scenes:
+                name = model_scene.name.strip()
+                if not name:
+                    continue
+                scene_id = BriefExtractor._slug(name) or f"scene_{len(scenes) + 1:03d}"
+                if scene_id in scenes:
+                    if annotation.section_id not in scenes[scene_id].source_section_ids:
+                        scenes[scene_id].source_section_ids.append(annotation.section_id)
+                    continue
+                scenes[scene_id] = SceneBrief(
+                    scene_id=scene_id,
+                    name=name,
+                    atmosphere=model_scene.atmosphere,
+                    source_section_ids=[annotation.section_id],
+                    notes=["模型抽取，需人工复核场景"],
+                )
+
+        return list(characters.values()), list(scenes.values())
 
 
 class HybridAnnotator(TextAnnotator):
@@ -199,7 +418,8 @@ class HybridAnnotator(TextAnnotator):
     缺失的角色 / 场景候选。角色与场景以模型结果优先，规则结果补充模型未抽到的
     条目；台词归属由模型适配器直接回填到 ``section.dialogues``。
 
-    库内不内置模型调用、不持 key、不发网络请求；模型适配器作为构造参数注入。
+    模型适配器（内置 `LlmAnnotator` 或自写实现）作为构造参数注入；可选 OpenAI 兼容
+    客户端默认离线，凭证不回显，缺凭证回退规则兜底。
     """
 
     def __init__(
@@ -256,8 +476,8 @@ class HybridAnnotator(TextAnnotator):
 def create_annotator(kind: str = "rule") -> TextAnnotator:
     """按名称创建标注器。
 
-    ``kind`` 取值：``"rule"``（默认，离线规则）/ ``"llm"``（占位，待外部实现）/
-    ``"hybrid"``（规则兜底 + 模型补位，模型适配器需另行注入）。
+    ``kind`` 取值：``"rule"``（默认，离线规则）/ ``"llm"``（OpenAI 兼容模型适配，
+    凭证从环境变量读取）/ ``"hybrid"``（规则兜底 + 模型补位，模型适配器需另行注入）。
     """
 
     if kind == "rule":

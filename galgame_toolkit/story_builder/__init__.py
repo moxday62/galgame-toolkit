@@ -19,6 +19,7 @@ from .annotator import (
 from .art_request import CharacterArtRequest, NodeArtRequest, SceneArtRequest
 from .brief import CharacterBrief, PlotPoint, SceneBrief
 from .builder import OutlineBuilder
+from .llm_client import LlmClientError, LlmConfig, OpenAiCompatibleClient
 from .draft import DraftChapter, SCHEMA_VERSION, ScriptDraft
 from .exporter import StoryExporter
 from .outline import StoryOutline
@@ -81,6 +82,9 @@ __all__ = [
     "ModelAnnotation",
     "is_valid_model_name",
     "create_annotator",
+    "LlmConfig",
+    "OpenAiCompatibleClient",
+    "LlmClientError",
     "ScriptLine",
     "build_script_lines",
     "is_valid_line_type",
