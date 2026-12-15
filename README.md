@@ -85,7 +85,7 @@ galgame-toolkit novel-import path/to/novel.txt --out path/to/out --title 小说�
 
 每条工具还标注依赖级别 `dependency`：`pure-data` 只吃纯数据结构、零装配/后端依赖，可直接拿来用；`needs-engine` 需要引擎/渲染循环装配；`needs-backend` 需要绘图/抠图后端实例。纯数据门面在 `toolbox/analysis.py`，装配与后端工厂在 `toolbox/service.py`；包根 `galgame_toolkit` 与 `toolbox` 包对装配层采用惰性导出，只用到脚本校验/分析等小工具时不会被迫拉起整条装配链。外部使用者既可以直接调用纯数据工具，也可以自写适配器替换后端，不必绑定内置装配方式。
 
-积木化组装与外部扩展：目录支持 `register_tool(entry)` / `register_tools([...])` 把自写工具登记进机器可读索引，与内置条目合并查询；每条条目可带能力标签 `tags` 和可选 `callable` 函数对象。上层可按类型接线：`find_tools_by_input(类型)` 找出能接收某产物的下游、`find_tools_by_output(类型)` 找出能产出某对象的工具、`tools_by_tag(标签)` 按能力检索、`find_successors(工具ID)` 给出可接在其后的下游工具。除了单块积木，另保留几条现成配套流水线（仍为纯数据、零后端进程）：`review_script()` 一条龙静态评审脚本、`review_resources()` 评审资源包、`adapt_novel_to_script()` 把小说改编成脚本并可选导出。
+积木化组装与外部扩展：目录支持 `register_tool(entry)` / `register_tools([...])` 把自写工具登记进机器可读索引，与内置条目合并查询；每条条目可带能力标签 `tags` 和可选 `callable` 函数对象。上层可按类型接线：`find_tools_by_input(类型)` 找出能接收某产物的下游、`find_tools_by_output(类型)` 找出能产出某对象的工具、`tools_by_tag(标签)` 按能力检索、`find_successors(工具ID)` 给出可接在其后的下游工具。除了单块积木，另保留几条现成配套流水线（仍为纯数据、零后端进程）：`review_script()` 一条龙静态评审脚本、`review_resources()` 评审资源包、`adapt_novel_to_script()` 把小说改编成脚本并可选导出；命令行配套 `novel-draft` 生成可审查的格式化剧本（附规则审查记录）、`draft-build` 在审查确认后一键生成章节与对话框脚本。
 
 可调参数适配窗口：`ToolkitSettings`（`toolbox/settings.py`）把后端选择、ComfyUI 端点、在线/人工降级开关、默认画幅/步数/CFG/采样器、色板预算、程序化引擎适配位与自由 `extra` 扩展位收拢到一个数据对象，支持 `to_dict` / `from_dict` 与范围校验；绘图后端工厂可选接收 `settings`，显式参数优先、未传的端点/引擎位回落窗口配置。难解耦或按环境调参的部分通过这个窗口调，不改库内代码。
 

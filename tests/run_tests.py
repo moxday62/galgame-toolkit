@@ -1031,6 +1031,27 @@ def test_cli_novel_import_command_writes_script() -> None:
         assert_true((out_dir / "adapted.json").exists(), "目录输出应生成 adapted.json")
 
 
+def test_cli_draft_and_build_command_roundtrip() -> None:
+    from galgame_toolkit.cli import run as cli_run
+
+    with tempfile.TemporaryDirectory() as tmp:
+        src = Path(tmp) / "book.txt"
+        src.write_text("第一章 开端\n四叔说：“请坐。”\n（微微一笑）\n", encoding="utf-8")
+        draft_path = Path(tmp) / "draft.json"
+        review_path = Path(tmp) / "review.json"
+        code1 = cli_run(
+            ["novel-draft", str(src), "--out", str(draft_path), "--review", str(review_path), "--title", "开端"]
+        )
+        assert_true(code1 == 0, f"novel-draft 应退出 0，实际 {code1}")
+        assert_true(draft_path.exists(), "应生成格式化剧本")
+        script_path = Path(tmp) / "script.json"
+        code2 = cli_run(
+            ["draft-build", str(draft_path), "--review", str(review_path), "--out", str(script_path), "--include-pending"]
+        )
+        assert_true(code2 == 0, f"draft-build 应退出 0，实际 {code2}")
+        assert_true(script_path.exists(), "应生成剧情脚本")
+
+
 def test_annotator_rule_injection_matches_default() -> None:
     from galgame_toolkit.story_builder import RuleAnnotator, OutlineBuilder
 
@@ -5026,6 +5047,7 @@ def main() -> None:
         test_novel_attributed_speaker_enters_character_list,
         test_novel_import_report_has_stats,
         test_cli_novel_import_command_writes_script,
+        test_cli_draft_and_build_command_roundtrip,
         test_annotator_rule_injection_matches_default,
         test_annotator_factory_and_llm_placeholder,
         test_annotator_kind_string_passes_through_facade,

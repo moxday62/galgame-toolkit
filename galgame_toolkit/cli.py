@@ -16,19 +16,25 @@ from .toolbox.analysis import (
     analyze_conditions,
     analyze_variable_usage,
     assess_image_quality,
+    build_script_draft,
     check_resource_consistency,
     collect_script_resources,
     describe_resources,
+    export_adapted_script,
     export_art_specs,
+    generate_from_draft,
     get_vision_model_adapter,
     list_vision_model_adapters,
     load_resources,
     load_script,
     overview_script,
+    parse_novel_file,
     probe_resources,
     pixelize_asset,
+    review_script_draft,
     validate_script,
 )
+from .story_builder import ReviewPass, ScriptDraft
 from .toolbox.catalog import tool_catalog
 from .toolbox.service import (
     build_reference_rig_project,
@@ -209,6 +215,28 @@ def build_parser() -> argparse.ArgumentParser:
         default="rule",
         choices=["rule", "llm", "hybrid"],
         help="台词归属/角色标注器：rule 离线规则（默认）；llm 占位待外部实现；hybrid 规则兜底+模型补位",
+    )
+
+    draft_parser = subparsers.add_parser("novel-draft", help="生成可审查的批量格式化剧本（章节+有序结构化行）")
+    draft_parser.add_argument("file", help="小说文本路径（UTF-8 或 GB18030）")
+    draft_parser.add_argument("--out", required=True, help="格式化剧本 JSON 输出路径，供模型/人工逐条审查")
+    draft_parser.add_argument("--title", default=None, help="小说标题，缺省取文件名")
+    draft_parser.add_argument("--review", default=None, help="可选：规则审查记录 JSON 输出路径")
+    draft_parser.add_argument(
+        "--annotator",
+        default="rule",
+        choices=["rule", "llm", "hybrid"],
+        help="台词归属/角色标注器：rule 离线规则（默认）；llm 占位待外部实现；hybrid 规则兜底+模型补位",
+    )
+
+    build_parser = subparsers.add_parser("draft-build", help="审查确认后从格式化剧本一键生成章节与对话框脚本")
+    build_parser.add_argument("draft", help="格式化剧本 JSON 路径（novel-draft 产物或外部构造）")
+    build_parser.add_argument("--review", default=None, help="可选：审查记录 JSON 路径（ReviewPass 产物）")
+    build_parser.add_argument("--out", required=True, help="输出脚本 JSON 路径")
+    build_parser.add_argument(
+        "--include-pending",
+        action="store_true",
+        help="保留未确认/待复核行；缺省仅生成已确认或已改判的行",
     )
 
     return parser
@@ -458,6 +486,65 @@ def run(argv: Sequence[str] | None = None) -> int:
         print(
             json.dumps(
                 {"report": response["report"], "export_path": str(response["export_path"])},
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return 0
+
+    if args.command == "novel-draft":
+        document = parse_novel_file(args.file)
+        draft = build_script_draft(document, annotator=args.annotator)
+        review = review_script_draft(draft)
+
+        out_path = Path(args.out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(
+            json.dumps(draft.to_dict(), ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+
+        review_path: Path | None = None
+        if args.review:
+            review_path = Path(args.review)
+            review_path.parent.mkdir(parents=True, exist_ok=True)
+            review_path.write_text(
+                json.dumps(review.to_dict(), ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+
+        print(
+            json.dumps(
+                {
+                    "chapters": len(draft.chapters),
+                    "lines": len(draft.all_lines()),
+                    "pending": len(review.pending_line_ids()),
+                    "confirmed": review.confirmed_count(),
+                    "draft_path": str(out_path),
+                    "review_path": str(review_path) if review_path else None,
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return 0
+
+    if args.command == "draft-build":
+        draft = ScriptDraft.from_dict(json.loads(Path(args.draft).read_text(encoding="utf-8")))
+        review = None
+        if args.review:
+            review = ReviewPass.from_dict(
+                json.loads(Path(args.review).read_text(encoding="utf-8"))
+            )
+        result = generate_from_draft(
+            draft,
+            review,
+            confirmed_only=not args.include_pending,
+        )
+        out_path = export_adapted_script(result, args.out)
+        print(
+            json.dumps(
+                {"nodes": len(result.script.nodes), "export_path": str(out_path)},
                 ensure_ascii=False,
                 indent=2,
             )
