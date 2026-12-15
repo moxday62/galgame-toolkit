@@ -302,7 +302,8 @@ class ComfyUIProbe:
         - Hires：一段全噪采样 → LatentUpscaleBy → 二段低 denoise 细化；
         - ImageUpscaleWithModel 接解码结果。
         model_family=flux 时改走分离式 UNet + 双 CLIP + CLIPTextEncodeFlux 链路
-        （见 `_build_flux_txt2img`）。
+        （见 `_build_flux_txt2img`）；`diffusers` 走目录整包 `DiffusersLoader` 链路
+        （见 `_build_diffusers_txt2img`）。
         checkpoint/LoRA/ControlNet/放大模型未指定时，对应节点留空或不接入，
         工作流结构仍可被 `validate_txt2img_workflow` 校验。
         """
@@ -310,6 +311,8 @@ class ComfyUIProbe:
         family = str(request.get("model_family") or "sdxl").strip().lower()
         if family == "flux":
             return self._build_flux_txt2img(request)
+        if family == "diffusers":
+            return self._build_diffusers_txt2img(request)
 
         checkpoint = request.get("checkpoint") or ""
         lora_name = request.get("lora") or ""
@@ -493,6 +496,46 @@ class ComfyUIProbe:
         }
         return workflow
 
+    def _build_flux_loaders(
+        self, request: dict[str, Any], workflow: dict[str, Any]
+    ) -> tuple[list[Any], list[Any]]:
+        """挂 FLUX UNet + 双 CLIP（可选 LoRA），返回 (model_ref, clip_ref)。"""
+
+        unet = request.get("unet_name") or ""
+        clip1 = request.get("clip_name1") or ""
+        clip2 = request.get("clip_name2") or ""
+        gguf = bool(request.get("flux_gguf"))
+        lora_name = request.get("lora") or ""
+
+        unet_node = "UnetLoaderGGUF" if gguf else "UNETLoader"
+        unet_inputs: dict[str, Any] = {"unet_name": unet}
+        if not gguf:
+            unet_inputs["weight_dtype"] = "default"
+        clip_node = "DualCLIPLoaderGGUF" if gguf else "DualCLIPLoader"
+
+        workflow["50"] = {"class_type": unet_node, "inputs": unet_inputs}
+        workflow["51"] = {
+            "class_type": clip_node,
+            "inputs": {"clip_name1": clip1, "clip_name2": clip2, "type": "flux"},
+        }
+        model_ref: list[Any] = ["50", 0]
+        clip_ref: list[Any] = ["51", 0]
+
+        if lora_name:
+            workflow["41"] = {
+                "class_type": "LoraLoader",
+                "inputs": {
+                    "model": model_ref,
+                    "clip": clip_ref,
+                    "lora_name": lora_name,
+                    "strength_model": float(request.get("lora_strength_model", 1.0)),
+                    "strength_clip": float(request.get("lora_strength_clip", 1.0)),
+                },
+            }
+            model_ref = ["41", 0]
+            clip_ref = ["41", 1]
+        return model_ref, clip_ref
+
     def _build_flux_txt2img(self, request: dict[str, Any]) -> dict[str, Any]:
         """构造 FLUX dev 文生图 API 工作流（分离式 UNet + 双 CLIP + Flux 编码）。
 
@@ -502,67 +545,83 @@ class ComfyUIProbe:
         - 正向：`CLIPTextEncodeFlux`（clip_l 与 t5xxl 同句提示词 + guidance）；
         - 负向：FLUX dev 无负向条件，接空 `CLIPTextEncode` 占位；
         - 空潜空间：`EmptyFlux2LatentImage`；采样 CFG 固定 1.0。
-        LoRA / IPAdapter / ControlNet / Hires 暂不挂到 FLUX 段，解码后放大模型可选接入。
+        可选接入 LoRA 与 Hires 二段细化；IPAdapter / ControlNet 暂不挂 FLUX 段，
+        解码后放大模型可选接入。
         """
 
-        unet = request.get("unet_name") or ""
-        clip1 = request.get("clip_name1") or ""
-        clip2 = request.get("clip_name2") or ""
         vae_name = request.get("vae_name") or ""
-        gguf = bool(request.get("flux_gguf"))
         guidance = float(request.get("flux_guidance", 3.5))
         prompt = request.get("prompt", "")
         seed = int(request.get("seed", 0) or 0)
+        use_hires = bool(request.get("hires_enabled"))
 
-        unet_node = "UnetLoaderGGUF" if gguf else "UNETLoader"
-        unet_inputs: dict[str, Any] = {"unet_name": unet}
-        if not gguf:
-            unet_inputs["weight_dtype"] = "default"
+        workflow: dict[str, Any] = {}
+        model_ref, clip_ref = self._build_flux_loaders(request, workflow)
 
-        clip_node = "DualCLIPLoaderGGUF" if gguf else "DualCLIPLoader"
-
-        workflow: dict[str, Any] = {
-            "50": {"class_type": unet_node, "inputs": unet_inputs},
-            "51": {
-                "class_type": clip_node,
-                "inputs": {"clip_name1": clip1, "clip_name2": clip2, "type": "flux"},
+        workflow["52"] = {
+            "class_type": "CLIPTextEncodeFlux",
+            "inputs": {
+                "clip": clip_ref,
+                "clip_l": prompt,
+                "t5xxl": prompt,
+                "guidance": guidance,
             },
-            "52": {
-                "class_type": "CLIPTextEncodeFlux",
+        }
+        workflow["53"] = {"class_type": "CLIPTextEncode", "inputs": {"clip": clip_ref, "text": ""}}
+        workflow["54"] = {
+            "class_type": "EmptyFlux2LatentImage",
+            "inputs": {
+                "width": int(request.get("width", 1024)),
+                "height": int(request.get("height", 1024)),
+                "batch_size": 1,
+            },
+        }
+        workflow["16"] = {"class_type": "VAELoader", "inputs": {"vae_name": vae_name}}
+
+        workflow["6"] = {
+            "class_type": "KSampler",
+            "inputs": {
+                "model": model_ref,
+                "positive": ["52", 0],
+                "negative": ["53", 0],
+                "latent_image": ["54", 0],
+                "seed": seed,
+                "steps": int(request.get("steps", 25)),
+                "cfg": 1.0,
+                "sampler_name": request.get("sampler", "euler"),
+                "scheduler": request.get("scheduler", "normal"),
+                "denoise": 1.0,
+            },
+        }
+
+        latent_out = "6"
+        if use_hires:
+            workflow["30"] = {
+                "class_type": "LatentUpscaleBy",
                 "inputs": {
-                    "clip": ["51", 0],
-                    "clip_l": prompt,
-                    "t5xxl": prompt,
-                    "guidance": guidance,
+                    "samples": ["6", 0],
+                    "scale_by": float(request.get("hires_scale_by", 1.5)),
+                    "upscale_method": request.get("hires_method", "nearest-exact"),
                 },
-            },
-            "53": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["51", 0], "text": ""}},
-            "54": {
-                "class_type": "EmptyFlux2LatentImage",
-                "inputs": {
-                    "width": int(request.get("width", 1024)),
-                    "height": int(request.get("height", 1024)),
-                    "batch_size": 1,
-                },
-            },
-            "16": {"class_type": "VAELoader", "inputs": {"vae_name": vae_name}},
-            "6": {
+            }
+            workflow["31"] = {
                 "class_type": "KSampler",
                 "inputs": {
-                    "model": ["50", 0],
+                    "model": model_ref,
                     "positive": ["52", 0],
                     "negative": ["53", 0],
-                    "latent_image": ["54", 0],
+                    "latent_image": ["30", 0],
                     "seed": seed,
-                    "steps": int(request.get("steps", 25)),
+                    "steps": int(request.get("hires_steps", 20)),
                     "cfg": 1.0,
                     "sampler_name": request.get("sampler", "euler"),
                     "scheduler": request.get("scheduler", "normal"),
-                    "denoise": 1.0,
+                    "denoise": float(request.get("hires_denoise", 0.5)),
                 },
-            },
-            "7": {"class_type": "VAEDecode", "inputs": {"samples": ["6", 0], "vae": ["16", 0]}},
-        }
+            }
+            latent_out = "31"
+
+        workflow["7"] = {"class_type": "VAEDecode", "inputs": {"samples": [latent_out, 0], "vae": ["16", 0]}}
 
         image_output = "7"
         upscale_model = request.get("upscale_model")
@@ -584,6 +643,112 @@ class ComfyUIProbe:
         }
         return workflow
 
+    def _build_flux_img2img(
+        self, request: dict[str, Any], uploaded: dict[str, str]
+    ) -> dict[str, Any]:
+        """构造 FLUX 图生图：参考图 VAEEncode 后进入 FLUX 采样链。"""
+
+        vae_name = request.get("vae_name") or ""
+        prompt = request.get("prompt", "")
+        seed = int(request.get("seed", 0) or 0)
+        denoise = max(0.0, min(1.0, float(request.get("image_strength", 0.7))))
+
+        workflow: dict[str, Any] = {}
+        model_ref, clip_ref = self._build_flux_loaders(request, workflow)
+
+        workflow["52"] = {
+            "class_type": "CLIPTextEncodeFlux",
+            "inputs": {"clip": clip_ref, "clip_l": prompt, "t5xxl": prompt, "guidance": float(request.get("flux_guidance", 3.5))},
+        }
+        workflow["53"] = {"class_type": "CLIPTextEncode", "inputs": {"clip": clip_ref, "text": ""}}
+        workflow["16"] = {"class_type": "VAELoader", "inputs": {"vae_name": vae_name}}
+        workflow["4"] = {
+            "class_type": "LoadImage",
+            "inputs": {
+                "image": uploaded["filename"],
+                "subfolder": uploaded.get("subfolder", ""),
+                "type": uploaded.get("type", "input"),
+            },
+        }
+        workflow["5"] = {
+            "class_type": "VAEEncode",
+            "inputs": {"pixels": ["4", 0], "vae": ["16", 0]},
+        }
+        workflow["6"] = {
+            "class_type": "KSampler",
+            "inputs": {
+                "model": model_ref,
+                "positive": ["52", 0],
+                "negative": ["53", 0],
+                "latent_image": ["5", 0],
+                "seed": seed,
+                "steps": int(request.get("steps", 25)),
+                "cfg": 1.0,
+                "sampler_name": request.get("sampler", "euler"),
+                "scheduler": request.get("scheduler", "normal"),
+                "denoise": denoise,
+            },
+        }
+        workflow["7"] = {"class_type": "VAEDecode", "inputs": {"samples": ["6", 0], "vae": ["16", 0]}}
+        workflow["15"] = {
+            "class_type": "SaveImage",
+            "inputs": {"images": ["7", 0], "filename_prefix": request.get("prefix", "galgame_flux_i2i")},
+        }
+        return workflow
+
+    def _build_diffusers_txt2img(self, request: dict[str, Any]) -> dict[str, Any]:
+        """构造 diffusers 目录整包文生图工作流。
+
+        原生 `DiffusersLoader` 单节点同时输出 MODEL[0]/CLIP[1]/VAE[2]（节点已标记
+        DEPRECATED，保留以兼容本机 NOVA 3DCG 整包）；其后接标准 CLIPTextEncode ±、
+        EmptyLatentImage、KSampler、VAEDecode。
+        """
+
+        diffusers_path = request.get("diffusers_path") or ""
+        prompt = request.get("prompt", "")
+        seed = int(request.get("seed", 0) or 0)
+
+        workflow: dict[str, Any] = {
+            "50": {"class_type": "DiffusersLoader", "inputs": {"model_path": diffusers_path}},
+            "52": {
+                "class_type": "CLIPTextEncode",
+                "inputs": {"clip": ["50", 1], "text": prompt},
+            },
+            "53": {
+                "class_type": "CLIPTextEncode",
+                "inputs": {"clip": ["50", 1], "text": request.get("negative_prompt", "")},
+            },
+            "54": {
+                "class_type": "EmptyLatentImage",
+                "inputs": {
+                    "width": int(request.get("width", 1024)),
+                    "height": int(request.get("height", 1536)),
+                    "batch_size": 1,
+                },
+            },
+            "6": {
+                "class_type": "KSampler",
+                "inputs": {
+                    "model": ["50", 0],
+                    "positive": ["52", 0],
+                    "negative": ["53", 0],
+                    "latent_image": ["54", 0],
+                    "seed": seed,
+                    "steps": int(request.get("steps", 25)),
+                    "cfg": float(request.get("cfg", 7.0)),
+                    "sampler_name": request.get("sampler", "euler"),
+                    "scheduler": request.get("scheduler", "normal"),
+                    "denoise": 1.0,
+                },
+            },
+            "7": {"class_type": "VAEDecode", "inputs": {"samples": ["6", 0], "vae": ["50", 2]}},
+            "15": {
+                "class_type": "SaveImage",
+                "inputs": {"images": ["7", 0], "filename_prefix": request.get("prefix", "galgame_diffusers")},
+            },
+        }
+        return workflow
+
     def validate_txt2img_workflow(self, workflow: dict[str, Any]) -> list[str]:
         """校验文生图工作流是否包含采样、加载与编码节点。"""
 
@@ -595,9 +760,9 @@ class ComfyUIProbe:
             if required not in node_classes:
                 errors.append(f"缺少 `{required}` 节点")
         has_checkpoint = "CheckpointLoaderSimple" in node_classes
-        has_unet = bool(node_classes & {"UNETLoader", "UnetLoaderGGUF"})
+        has_unet = bool(node_classes & {"UNETLoader", "UnetLoaderGGUF", "DiffusersLoader"})
         if not (has_checkpoint or has_unet):
-            errors.append("缺少模型加载节点（CheckpointLoaderSimple 或 UNetLoader/UnetLoaderGGUF）")
+            errors.append("缺少模型加载节点（CheckpointLoaderSimple / UNetLoader / UnetLoaderGGUF / DiffusersLoader）")
         has_encoder = bool(node_classes & {"CLIPTextEncode", "CLIPTextEncodeFlux"})
         if not has_encoder:
             errors.append("缺少文本编码节点（CLIPTextEncode 或 CLIPTextEncodeFlux）")
@@ -616,6 +781,10 @@ class ComfyUIProbe:
         `VAEEncode` 编码整张参考图。IPAdapter 串联在 model 进采样器前注入角色/服装/质感
         视觉特征；ControlNet 控制图、Hires 二段细化、放大模型同样按字段条件接入。
         """
+
+        family = str(request.get("model_family") or "sdxl").strip().lower()
+        if family == "flux":
+            return self._build_flux_img2img(request, uploaded)
 
         checkpoint = request.get("checkpoint") or ""
         denoise = max(0.0, min(1.0, float(request.get("image_strength", 0.7))))

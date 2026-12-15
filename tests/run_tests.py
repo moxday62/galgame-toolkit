@@ -3344,6 +3344,101 @@ def test_generate_request_validates_flux_group() -> None:
     assert_true(good.validate() == [], "完整 FLUX 请求应合法")
 
 
+def test_comfy_flux_txt2img_lora_and_hires() -> None:
+    from galgame_toolkit.assets import ComfyUIProbe
+
+    probe = ComfyUIProbe(timeout=1.0)
+    payload = {
+        "model_family": "flux", "prompt": "anime girl", "seed": 1,
+        "unet_name": "flux1-dev-fp8.safetensors",
+        "clip_name1": "clip_l.safetensors",
+        "clip_name2": "t5xxl_fp8_e4m3fn.safetensors",
+        "vae_name": "ae.safetensors",
+        "lora": "anime.safetensors", "lora_strength_model": 0.8, "lora_strength_clip": 0.8,
+        "hires_enabled": True, "hires_steps": 15, "hires_denoise": 0.5, "hires_scale_by": 1.5,
+    }
+    workflow = probe.build_txt2img_workflow(payload)
+    errors = probe.validate_txt2img_workflow(workflow)
+    assert_true(errors == [], f"FLUX LoRA/Hires 工作流应齐全: {errors}")
+
+    lora = _nodes_of_type(workflow, "LoraLoader")
+    assert_true(len(lora) == 1, "FLUX 应挂 LoRA")
+    assert_true(lora[0]["inputs"]["lora_name"] == "anime.safetensors", "LoRA 名透传")
+    assert_true(lora[0]["inputs"]["strength_model"] == 0.8, "model 强度透传")
+    samplers = _nodes_of_type(workflow, "KSampler")
+    assert_true(len(samplers) == 2, "开 Hires 应有两段采样")
+    assert_true(samplers[0]["inputs"]["model"] == ["41", 0], "一段采样接 LoRA 后 MODEL")
+    assert_true(len(_nodes_of_type(workflow, "LatentUpscaleBy")) == 1, "Hires 应接潜空间放大")
+    dec = _nodes_of_type(workflow, "VAEDecode")[0]
+    assert_true(dec["inputs"]["samples"] == ["31", 0], "解码接二段采样输出")
+
+
+def test_comfy_flux_img2img_chain() -> None:
+    from galgame_toolkit.assets import ComfyUIProbe
+
+    probe = ComfyUIProbe(timeout=1.0)
+    payload = {
+        "model_family": "flux", "prompt": "keep pose", "seed": 2, "image_strength": 0.6,
+        "unet_name": "flux1-dev-fp8.safetensors",
+        "clip_name1": "clip_l.safetensors",
+        "clip_name2": "t5xxl_fp8_e4m3fn.safetensors",
+        "vae_name": "ae.safetensors",
+    }
+    uploaded = {"filename": "ref.png", "subfolder": "", "type": "input"}
+    workflow = probe.build_img2img_workflow(payload, uploaded)
+    errors = probe.validate_img2img_workflow(workflow)
+    assert_true(errors == [], f"FLUX 图生图应校验通过: {errors}")
+
+    assert_true(len(_nodes_of_type(workflow, "LoadImage")) == 1, "应接参考图加载")
+    assert_true(len(_nodes_of_type(workflow, "VAEEncode")) == 1, "应整图编码")
+    sampler = _nodes_of_type(workflow, "KSampler")[0]
+    assert_true(sampler["inputs"]["cfg"] == 1.0, "FLUX 图生图 CFG 固定 1.0")
+    assert_true(sampler["inputs"]["denoise"] == 0.6, "denoise 透传")
+    assert_true(sampler["inputs"]["latent_image"] == ["5", 0], "潜空间接 VAEEncode 输出")
+
+
+def test_comfy_diffusers_txt2img_chain() -> None:
+    from galgame_toolkit.assets import ComfyUIProbe
+
+    probe = ComfyUIProbe(timeout=1.0)
+    payload = {
+        "model_family": "diffusers", "prompt": "anime girl", "seed": 3,
+        "diffusers_path": "nova3dcg_v40",
+    }
+    workflow = probe.build_txt2img_workflow(payload)
+    errors = probe.validate_txt2img_workflow(workflow)
+    assert_true(errors == [], f"diffusers 工作流应齐全: {errors}")
+
+    classes = {node.get("class_type") for node in workflow.values()}
+    for required in {"DiffusersLoader", "CLIPTextEncode", "EmptyLatentImage", "KSampler", "VAEDecode", "SaveImage"}:
+        assert_true(required in classes, f"diffusers 缺少 {required}")
+    for excluded in {"CheckpointLoaderSimple", "UNETLoader", "DualCLIPLoader", "VAELoader"}:
+        assert_true(excluded not in classes, f"diffusers 不应接 {excluded}")
+
+    loader = _nodes_of_type(workflow, "DiffusersLoader")[0]
+    assert_true(loader["inputs"]["model_path"] == "nova3dcg_v40", "目录路径透传")
+    sampler = _nodes_of_type(workflow, "KSampler")[0]
+    assert_true(sampler["inputs"]["model"] == ["50", 0], "MODEL 接 DiffusersLoader 槽位 0")
+    dec = _nodes_of_type(workflow, "VAEDecode")[0]
+    assert_true(dec["inputs"]["vae"] == ["50", 2], "VAE 接 DiffusersLoader 槽位 2")
+    enc = _nodes_of_type(workflow, "CLIPTextEncode")[0]
+    assert_true(enc["inputs"]["clip"] == ["50", 1], "CLIP 接 DiffusersLoader 槽位 1")
+
+
+def test_generate_request_validates_diffusers_group() -> None:
+    from galgame_toolkit.assets import GenerateRequest
+
+    missing = GenerateRequest(prompt="立绘", model_family="diffusers")
+    joined = " | ".join(missing.validate())
+    assert_true("diffusers_path" in joined, f"diffusers 缺目录应报错: {joined}")
+
+    good = GenerateRequest(
+        prompt="立绘", model_family="diffusers", diffusers_path="nova3dcg_v40",
+    )
+    assert_true(good.validate() == [], "完整 diffusers 请求应合法")
+    assert_true(good.to_dict()["diffusers_path"] == "nova3dcg_v40", "序列化透传 diffusers_path")
+
+
 def test_generate_request_serializes_ipadapter_and_hires() -> None:
     from galgame_toolkit.assets import GenerateRequest
 
@@ -4115,6 +4210,10 @@ def main() -> None:
         test_comfy_flux_txt2img_native_chain,
         test_comfy_flux_txt2img_gguf_chain,
         test_generate_request_validates_flux_group,
+        test_comfy_flux_txt2img_lora_and_hires,
+        test_comfy_flux_img2img_chain,
+        test_comfy_diffusers_txt2img_chain,
+        test_generate_request_validates_diffusers_group,
         test_generate_request_serializes_ipadapter_and_hires,
         test_pixelize_parameter_matrix,
         test_pixelize_missing_source_fails_plainly,

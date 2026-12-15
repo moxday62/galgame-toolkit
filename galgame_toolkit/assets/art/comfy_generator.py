@@ -66,8 +66,12 @@ class ComfyUIGeneratorBackend(ImageGeneratorBackend):
         warnings.extend(capability.warnings)
         if request.animatediff_model and not capability.animatediff_node:
             warnings.append("未检测到 AnimateDiff 节点（ADE_AnimateDiffLoaderGen1），运动模块可能不被服务端识别")
-        if str(request.model_family or "sdxl").lower() == "flux":
-            warnings.append("FLUX 段暂不挂 LoRA / IPAdapter / ControlNet / Hires，相关字段被忽略；采样 CFG 固定 1.0")
+        family = str(request.model_family or "sdxl").lower()
+        if family == "flux":
+            if request.ipadapter_refs or request.controlnet_name:
+                warnings.append("FLUX 段暂不挂 IPAdapter / ControlNet（缺 FLUX 专用权重与控制模型），相关字段被忽略；LoRA 与 Hires 已支持；采样 CFG 固定 1.0")
+        if family == "diffusers":
+            warnings.append("diffusers 链路经原生 DiffusersLoader 加载（节点已标记 DEPRECATED），整包目录需含 model_index.json")
 
         payload = request.to_dict()
         payload["checkpoint"] = request.checkpoint or self.checkpoint
@@ -176,6 +180,7 @@ class ComfyUIGeneratorBackend(ImageGeneratorBackend):
                     "frame_count": request.frame_count,
                     "model_family": request.model_family,
                     "unet": request.unet_name,
+                    "diffusers_path": request.diffusers_path,
                     "output_files": {key: str(value) for key, value in saved.items()},
                 },
             )

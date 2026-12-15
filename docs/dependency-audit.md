@@ -45,6 +45,21 @@
 1. ~~可选：抽象渲染/场景接口，便于接入 Web/Godot/Unity 后端~~（0.15.13 已落地为 `SceneSource` / `SceneBuilder` 协议；真实跨引擎后端接入仍属后续专项）。
 2. 复核 `assets/` 与 `rig/` 之间的兄弟层引用：probe 已方法内惰性加载，rig 包级已惰性导出，方向合规（L1 平级纯解析），无需下沉。
 
+## 本轮落地结果（0.15.16）
+
+**改动**
+- `GenerateRequest` 模型族枚举扩到 `sdxl/flux/diffusers`，新增 `diffusers_path`；校验 diffusers 族成组依赖（目录路径必填）。
+- `comfy_probe.py`：FLUX 文生图抽出 `_build_flux_loaders`（UNet + 双 CLIP，可选 `LoraLoader` 串接），FLUX 段支持 LoRA 与 Hires 二段（`LatentUpscaleBy` + 二段 KSampler）；新增 `_build_flux_img2img`（`LoadImage → VAEEncode → FLUX 采样`，CFG=1.0）；新增 `_build_diffusers_txt2img`（原生 `DiffusersLoader` 单节点三输出 MODEL[0]/CLIP[1]/VAE[2]，接标准 CLIPTextEncode ±/EmptyLatentImage/KSampler/VAEDecode，不走 UNet/DualCLIP/VAELoader）；文生图校验加载节点集合补 `DiffusersLoader`。
+- 后端 FLUX 段仅对 IPAdapter/ControlNet 忽略并告警（LoRA/Hires 已支持），diffusers 族透出 DEPRECATED 与目录要求告警，meta 回传 `diffusers_path`。
+
+**自测**
+- 全量回归 **194 项通过、0 失败、0 跳过**；`compileall` 干净；分层扫描无新增 L1/L0→L2 反向边（唯一 L0→L2 仍为 `common/plugin.py -> engine` 的 TYPE_CHECKING 样板）。
+- 新增用例：FLUX LoRA+Hires 双段采样与引用、FLUX 图生图编码/denoise、diffusers 三输出槽位引用与排除节点、diffusers 成组依赖与序列化。
+
+**自评**
+- 已达成：FLUX 增量（LoRA/Hires/图生图）与 diffusers 目录整包链路在构造层闭环，端口对照本机 ComfyUI 核心 `nodes.py`（`LoraLoader`/`DiffusersLoader`）与 `nodes_flux.py` 源码核对；sdxl/flux 既有链路不受分流影响。
+- 未达成（环境/口径断口，不硬写）：ADetailer 面部修复、Regional Prompter 分区提示（本机无对应节点包）；FLUX 段 IPAdapter/ControlNet（缺 FLUX 专用权重与控制模型）；diffusers 图生图本轮未封装。真实采样验收仍卡在 ComfyUI 在线且模型/节点包就位。
+
 ## 本轮落地结果（0.15.15）
 
 **改动**

@@ -13,8 +13,8 @@ from pathlib import Path
 from typing import Any
 
 VALID_CONTROLNET_MODES = {"balanced", "prompt", "negative"}
-# 模型族：sdxl 走单文件 checkpoint 链路；flux 走分离式 UNet + 双 CLIP 链路。
-VALID_MODEL_FAMILIES = {"sdxl", "flux"}
+# 模型族：sdxl 走单文件 checkpoint；flux 走分离式 UNet + 双 CLIP；diffusers 走目录整包加载。
+VALID_MODEL_FAMILIES = {"sdxl", "flux", "diffusers"}
 # 严格限制在 0~1 的强度/重绘系数。
 _CLAMPED_01_FIELDS = ("image_strength", "controlnet_strength", "hires_denoise")
 # 必须为正数的比例/尺寸/步数字段。
@@ -78,7 +78,7 @@ class GenerateRequest:
     hires_denoise: float = 0.5
     hires_scale_by: float = 1.5
     hires_method: str = "nearest-exact"
-    # 模型族：sdxl 单文件 checkpoint；flux 分离 UNet + 双 CLIP。
+    # 模型族：sdxl 单文件 checkpoint；flux 分离 UNet + 双 CLIP；diffusers 目录整包。
     model_family: str = "sdxl"
     # FLUX 分离式加载：UNet/扩散模型名、双文本编码器名（clip_l、t5xxl）、guidance、是否 GGUF 加载器。
     unet_name: str | None = None
@@ -86,6 +86,8 @@ class GenerateRequest:
     clip_name2: str | None = None
     flux_guidance: float = 3.5
     flux_gguf: bool = False
+    # diffusers 目录整包：models/diffusers 下含 model_index.json 的子目录相对路径。
+    diffusers_path: str | None = None
     # AnimateDiff 动画帧链：运动模块文件名（models/animatediff_models），空=静态图链路。
     animatediff_model: str | None = None
     # 动画帧数；启用运动模块时作为空潜空间 batch_size，须 ≥16。
@@ -134,6 +136,7 @@ class GenerateRequest:
             "clip_name2": self.clip_name2,
             "flux_guidance": self.flux_guidance,
             "flux_gguf": self.flux_gguf,
+            "diffusers_path": self.diffusers_path,
             "animatediff_model": self.animatediff_model,
             "frame_count": self.frame_count,
             "motion_lora": self.motion_lora,
@@ -183,6 +186,8 @@ class GenerateRequest:
                 errors.append("FLUX 链路需提供独立 VAE（ae.safetensors）")
             if not (0.0 <= self.flux_guidance <= 100.0):
                 errors.append("FLUX guidance 须在 0~100 之间")
+        if family == "diffusers" and not self.diffusers_path:
+            errors.append("diffusers 链路需提供 diffusers_path（含 model_index.json 的目录）")
 
         # 成对依赖：可选节点两侧必须同时提供，单边配置属于矛盾。
         if bool(self.controlnet_name) != bool(self.controlnet_image):
