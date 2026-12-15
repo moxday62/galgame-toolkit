@@ -468,7 +468,6 @@ def _tool_entries() -> list[ToolEntry]:
             shared_pipeline="asset-pipeline",
             description="区分原生视觉模型、ComfyUI 插件、本地 ONNX 模型、远程 API 和人工蒙版途径；记录安装目录、下载来源和风险边界。",
         ),
-
         ToolEntry(
             tool_id="assets.vision_model_adapter",
             group="assets",
@@ -480,7 +479,6 @@ def _tool_entries() -> list[ToolEntry]:
             shared_pipeline="asset-pipeline",
             description="按 key 取单个视觉模型 / 插件适配项的安装目录、下载来源与风险边界。",
         ),
-
         ToolEntry(
             tool_id="assets.vision_model_summary",
             group="assets",
@@ -492,7 +490,6 @@ def _tool_entries() -> list[ToolEntry]:
             shared_pipeline="asset-pipeline",
             description="按来源类别汇总视觉模型 / 插件适配项，供编排模型选择。",
         ),
-
         ToolEntry(
             tool_id="assets.assess_image_quality",
             group="assets",
@@ -749,7 +746,6 @@ def _tool_entries() -> list[ToolEntry]:
             description="现成配套组合：解析小说、生成大纲与改编脚本，可选导出 JSON；文本与文件二选一。",
             tags=("pipeline", "adapt"),
         ),
-
         ToolEntry(
             tool_id="adapter.script_draft",
             group="adapter",
@@ -762,7 +758,6 @@ def _tool_entries() -> list[ToolEntry]:
             description="解析 → 大纲 → 批量格式化剧本；结构化行按章节与先后顺序排好，可序列化 JSON 供模型 / 人工逐条审查。",
             tags=("pipeline", "draft"),
         ),
-
         ToolEntry(
             tool_id="adapter.review_draft",
             group="adapter",
@@ -775,7 +770,6 @@ def _tool_entries() -> list[ToolEntry]:
             description="围绕剧本情景表达复核台词归属、旁白边界、动作神态 OS 拆分；审查器可替换，缺凭证回退规则自检。",
             tags=("pipeline", "review"),
         ),
-
         ToolEntry(
             tool_id="adapter.generate_from_draft",
             group="adapter",
