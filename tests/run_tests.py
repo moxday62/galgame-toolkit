@@ -3803,6 +3803,90 @@ def test_catalog_ports_are_structured() -> None:
         assert_true("name" in port and "kind" in port and "optional" in port, "端口序列化应含结构化字段")
 
 
+def test_analysis_facade_does_not_bind_assembly() -> None:
+    import inspect
+
+    import galgame_toolkit.toolbox.analysis as analysis_mod
+
+    imports = [
+        line.strip()
+        for line in inspect.getsource(analysis_mod).splitlines()
+        if line.strip().startswith(("from ", "import "))
+    ]
+    for banned in ("from ..render", "from ..engine", "from ..rig", "from .service"):
+        assert_true(not any(banned in line for line in imports), f"analysis 门面不应静态装配层依赖 {banned}")
+
+
+def test_toolbox_package_keeps_service_lazy() -> None:
+    import inspect
+
+    import galgame_toolkit.toolbox as tb
+    from galgame_toolkit.toolbox import service
+
+    init_source = inspect.getsource(tb)
+    head = init_source.split("def __getattr__", 1)[0]
+    assert_true("from .service import" not in head, "toolbox 包级不应静态导入 service 装配门面")
+    for name in ("load_script", "validate_script", "parse_novel_text"):
+        assert_true(hasattr(tb, name), f"纯工具 {name} 应从包级直接可取")
+    assert_true(hasattr(service, "generate_artwork"), "service 门面应保留绘图后端工厂")
+
+
+def test_catalog_dependency_levels_are_valid() -> None:
+    from galgame_toolkit.toolbox.catalog import VALID_DEPENDENCY_LEVELS, tool_catalog
+
+    catalog = tool_catalog()
+    levels: dict[str, str] = {}
+    for entry in catalog["tools"]:
+        assert_true(entry["dependency"] in VALID_DEPENDENCY_LEVELS, f"{entry['tool_id']} 依赖级别合法")
+        levels[entry["tool_id"]] = entry["dependency"]
+    assert_true(levels["render.build_scene"] == "needs-engine", "构建场景需引擎")
+    assert_true(levels["render.create_loop"] == "needs-engine", "渲染循环需引擎")
+    assert_true(levels["assets.generate"] == "needs-backend", "绘图需后端")
+    assert_true(levels["assets.nano_banana"] == "needs-backend", "在线出图需后端")
+    assert_true(levels["story.validate"] == "pure-data", "脚本校验为纯数据")
+    assert_true(levels["adapter.parse_text"] == "pure-data", "小说解析为纯数据")
+
+
+def test_backend_contracts_are_abstract() -> None:
+    from galgame_toolkit.assets.art.generator import (
+        ImageGeneratorBackend,
+        NullImageGeneratorBackend,
+    )
+    from galgame_toolkit.assets.art.matting import (
+        MattingBackend,
+        NullMattingBackend,
+    )
+
+    for abstract in (ImageGeneratorBackend, MattingBackend):
+        raised = False
+        try:
+            abstract()
+        except TypeError:
+            raised = True
+        assert_true(raised, f"{abstract.__name__} 不可直接实例化")
+    assert_true(NullImageGeneratorBackend().ping() is True, "空绘图后端可实例化")
+    assert_true(NullMattingBackend() is not None, "空抠图后端可实例化")
+
+
+def test_character_registry_allows_register_factory() -> None:
+    from galgame_toolkit.render.backend_registry import CharacterBackendRegistry
+
+    class FakeBackend:
+        backend_name = "fake"
+
+    registry = CharacterBackendRegistry()
+    registry.register_factory("fake", lambda resolver: FakeBackend())
+    got = registry.get("fake")
+    assert_true(isinstance(got, FakeBackend), "应返回外部注册工厂的后端")
+
+
+def test_service_reexports_analysis_pure_tools() -> None:
+    from galgame_toolkit.toolbox import service
+
+    for name in ("validate_script", "analyze_script", "parse_novel_text", "pixelize_asset", "probe_resources"):
+        assert_true(hasattr(service, name), f"service 应再导出纯工具 {name}")
+
+
 def test_probe_module_does_not_bind_rig_at_import() -> None:
     import inspect
 
@@ -4171,6 +4255,31 @@ def test_asset_probe_import_compatibility_after_sink() -> None:
     assert_true(png[:8] == b"\x89PNG\r\n\x1a\n", "资源层直连生成的 PNG 头应合法")
 
 
+# 测试分组关键词（按函数名子串匹配）；`--group <name>` 只跑对应大类，缺省全量。
+# 分组为辅助筛选，关键词允许交叉，不要求互斥。
+TEST_GROUPS: dict[str, tuple[str, ...]] = {
+    "story": (
+        "script", "condition", "variable", "validator", "analyzer", "overview",
+        "consistency", "rollback", "history", "choice", "state", "dialogue",
+        "typewriter", "engine", "menu", "settings", "input_event", "raw_event",
+        "blank", "click", "keyboard", "placeholder", "novel", "adapter",
+    ),
+    "rig": (
+        "rig", "extract", "spring", "eye", "mouth", "brow", "expression",
+        "motion", "life", "blink", "iris", "lid", "reference_pipeline", "pipeline",
+        "head_pose", "wink", "idle", "thinking", "drift", "bounce", "boogie",
+        "play_motion", "face", "resolver",
+    ),
+    "art": (
+        "comfy", "matting", "ipadapter", "controlnet", "lora", "hires", "upscale",
+        "animatediff", "flux", "diffusers", "pixelize", "assess", "visual", "nano",
+        "generator", "vision_adapter", "backend", "procedural", "art_spec",
+        "asset_probe", "resource_resolver", "bundle", "probe",
+    ),
+    "catalog": ("toolbox", "catalog", "tool_", "tool_catalog"),
+}
+
+
 def main() -> None:
     tests = [
         test_variable_condition_operators_and_groups,
@@ -4329,6 +4438,12 @@ def main() -> None:
         test_tool_catalog_groups_shared_pipelines_and_cli_mapping,
         test_package_root_lazy_exports_assembly_layer,
         test_catalog_ports_are_structured,
+        test_analysis_facade_does_not_bind_assembly,
+        test_toolbox_package_keeps_service_lazy,
+        test_catalog_dependency_levels_are_valid,
+        test_backend_contracts_are_abstract,
+        test_character_registry_allows_register_factory,
+        test_service_reexports_analysis_pure_tools,
         test_probe_module_does_not_bind_rig_at_import,
         test_rig_package_lazy_exports_resolve,
         test_rig_package_does_not_eager_import_submodules,
@@ -4368,6 +4483,20 @@ def main() -> None:
         test_visual_rgba_color_and_isolated_metric,
         test_visual_frame_reproducibility,
     ]
+
+    group: str | None = None
+    args = sys.argv[1:]
+    if "--group" in args:
+        index = args.index("--group")
+        group = args[index + 1] if index + 1 < len(args) else None
+    if group is not None:
+        if group not in TEST_GROUPS:
+            print(f"未知分组 {group!r}；可选: {', '.join(TEST_GROUPS)}")
+            raise SystemExit(2)
+        keywords = TEST_GROUPS[group]
+        tests = [t for t in tests if any(k in t.__name__ for k in keywords)]
+        print(f"分组 {group!r}：筛选出 {len(tests)} 项")
+
     failures: list[tuple[str, Exception]] = []
     passed = 0
     for test in tests:

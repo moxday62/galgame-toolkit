@@ -25,6 +25,36 @@ from typing import Any
 _TYPE_PORT_RE = re.compile(r"^[A-Z][A-Za-z0-9]*$")
 
 
+# 工具依赖级别：
+# - ``pure-data``：只吃纯数据结构/本地文件，零引擎、零外部后端进程，可直接拿来用；
+# - ``needs-engine``：需要运行中的引擎实例装配出帧场景；
+# - ``needs-backend``：需要外部后端进程/服务（本机 ComfyUI、在线模型、抠图后端）。
+VALID_DEPENDENCY_LEVELS = {"pure-data", "needs-engine", "needs-backend"}
+
+# 需要运行中引擎实例才能装配帧场景的工具。
+_ENGINE_TOOLS = {"render.build_scene", "render.create_loop"}
+# 需要外部后端进程/服务（本机 ComfyUI、在线模型、抠图后端）的工具。
+_BACKEND_TOOLS = {
+    "assets.matting",
+    "assets.rembg_backend",
+    "assets.large_model_matting",
+    "assets.comfy_probe",
+    "assets.generate",
+    "assets.nano_banana",
+    "assets.comfy_generator_probe",
+}
+
+
+def _infer_dependency(tool_id: str, group: str) -> str:
+    """按工具 ID 与分组推断依赖级别；可被显式 ``dependency`` 覆盖。"""
+
+    if tool_id in _ENGINE_TOOLS:
+        return "needs-engine"
+    if tool_id in _BACKEND_TOOLS:
+        return "needs-backend"
+    return "pure-data"
+
+
 @dataclass(frozen=True)
 class PortSpec:
     """单个入参或出参端口的结构化描述。
@@ -83,12 +113,17 @@ class ToolEntry:
     description: str
     side_effect: bool = False
     status: str = "ready"
+    dependency: str = ""
 
     def __post_init__(self) -> None:
         inputs = [p if isinstance(p, PortSpec) else _parse_port(p, "param") for p in self.inputs]
         outputs = [p if isinstance(p, PortSpec) else _parse_port(p, "result") for p in self.outputs]
         object.__setattr__(self, "inputs", inputs)
         object.__setattr__(self, "outputs", outputs)
+        dependency = self.dependency or _infer_dependency(self.tool_id, self.group)
+        if dependency not in VALID_DEPENDENCY_LEVELS:
+            raise ValueError(f"非法依赖级别: {dependency!r}")
+        object.__setattr__(self, "dependency", dependency)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -103,6 +138,7 @@ class ToolEntry:
             "description": self.description,
             "side_effect": self.side_effect,
             "status": self.status,
+            "dependency": self.dependency,
         }
 
 

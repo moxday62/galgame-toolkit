@@ -10,35 +10,37 @@ from typing import Any, Sequence
 
 from .assets.art import CharacterArtSpec
 from .rig.repository import RigProjectRepository
-from .toolbox.catalog import tool_catalog
-from .toolbox.service import (
+from .toolbox.analysis import (
     analyze_script,
     analyze_conditions,
     analyze_variable_usage,
+    assess_image_quality,
     check_resource_consistency,
     collect_script_resources,
-    create_render_loop,
     describe_resources,
     export_art_specs,
-    extract_rig_project,
-    build_reference_rig_project,
-    generate_artwork,
-    generator_backend_summary,
     get_vision_model_adapter,
-    inspect_matting,
-    list_matting_backends,
     list_vision_model_adapters,
-    probe_comfyui,
-    probe_comfyui_generator,
     load_resources,
     load_script,
     overview_script,
-    pixelize_asset,
-    assess_image_quality,
     probe_resources,
+    pixelize_asset,
+    validate_script,
+)
+from .toolbox.catalog import tool_catalog
+from .toolbox.service import (
+    build_reference_rig_project,
+    create_render_loop,
+    extract_rig_project,
+    generate_artwork,
+    generator_backend_summary,
+    inspect_matting,
+    list_matting_backends,
+    probe_comfyui,
+    probe_comfyui_generator,
     render_backend_summary,
     validate_rig_project,
-    validate_script,
 )
 
 

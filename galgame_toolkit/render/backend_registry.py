@@ -28,12 +28,20 @@ class CharacterBackendRegistry:
 
     def __init__(self, default_backend: CharacterBackend | None = None, resolver: Any | None = None):
         self._backends: dict[str, CharacterBackend] = {}
+        self._factories: dict[str, Any] = {}
         self._resolver = resolver
         self.default_backend = default_backend or StaticSpriteBackend()
         self.register("static_sprite", self.default_backend)
 
     def register(self, name: str, backend: CharacterBackend) -> None:
+        """注册已构造的后端实例；可覆盖内置同名后端。"""
+
         self._backends[name] = backend
+
+    def register_factory(self, name: str, factory: Any) -> None:
+        """注册后端工厂（``factory(resolver)`` 或 ``factory()``），供外部自写后端接入。"""
+
+        self._factories[name] = factory
 
     def get(self, name: str | None = None) -> CharacterBackend:
         if name is None:
@@ -41,7 +49,7 @@ class CharacterBackendRegistry:
         backend_name = self.FORMAT_BACKEND.get(name, name)
         if backend_name in self._backends:
             return self._backends[backend_name]
-        factory = self.BACKEND_FACTORIES.get(backend_name)
+        factory = self._factories.get(backend_name) or self.BACKEND_FACTORIES.get(backend_name)
         if factory is None:
             raise KeyError(f"角色后端不存在: {name}")
         try:

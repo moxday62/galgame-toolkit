@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -229,11 +230,18 @@ class GenerateResult:
         }
 
 
-class ImageGeneratorBackend:
-    """绘图后端抽象。"""
+class ImageGeneratorBackend(ABC):
+    """绘图后端抽象。
+
+    外部自写适配器时继承本类并实现 :meth:`generate`；:meth:`ping` 可选覆盖。
+    输入为 :class:`GenerateRequest`（纯数据请求契约），返回 :class:`GenerateResult`。
+    后端不可用、缺模型、超时或下载失败时，返回 ``success=False`` 与明确警告，
+    不伪装出图。
+    """
 
     key: str = "abstract"
 
+    @abstractmethod
     def generate(self, request: GenerateRequest, output_dir: str | Path) -> GenerateResult:
         """按请求生成图片并落到 output_dir；具体后端负责采样与解码。"""
 

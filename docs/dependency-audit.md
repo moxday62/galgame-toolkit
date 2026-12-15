@@ -45,6 +45,21 @@
 1. ~~可选：抽象渲染/场景接口，便于接入 Web/Godot/Unity 后端~~（0.15.13 已落地为 `SceneSource` / `SceneBuilder` 协议；真实跨引擎后端接入仍属后续专项）。
 2. 复核 `assets/` 与 `rig/` 之间的兄弟层引用：probe 已方法内惰性加载，rig 包级已惰性导出，方向合规（L1 平级纯解析），无需下沉。
 
+## 本轮落地结果（0.15.17）
+
+**改动**
+- 门面轻量解耦：新建 `toolbox/analysis.py` 承载纯数据门面（脚本校验/分析、概览、变量/条件/资源报告、小说解析与适配、资源清单/探测、像素化、视觉 QA、视觉适配分类等，只吃纯数据结构）；`toolbox/service.py` 改为从 analysis 再导出纯函数、自身只留装配/后端工厂；`toolbox/__init__.py` 纯符号直导、装配符号走 PEP 562 `__getattr__` 惰性；`cli.py` 拆成纯工具与装配两组 import。
+- 后端抽象统一：`ImageGeneratorBackend`、`MattingBackend` 改为继承 `ABC`，核心方法标 `@abstractmethod`，补契约 docstring（请求/结果对象、失败 `success=False` 不伪装出图）；`CharacterBackendRegistry` 增加实例级 `register_factory(name, factory)`，查找顺序为已注册实例 → 实例工厂 → 内置类映射。
+- 工具目录标注依赖级别：`catalog.py` 新增 `dependency` 字段（`pure-data` / `needs-engine` / `needs-backend`），空值按 `tool_id` 推断并校验枚举，`to_dict` 透出；测试套件增加 `--group` 分组筛选（story / rig / art / catalog），缺省全量。
+
+**自测**
+- 全量回归 **200 项通过、0 失败、0 跳过**；`compileall` 干净；分层扫描无新增 L1/L0→L2 反向边（唯一 L0→L2 仍为 `common/plugin.py -> engine` 的 TYPE_CHECKING 样板）。
+- 新增用例：analysis 门面不静态绑定装配层、toolbox 包保持 service 惰性、catalog 依赖级别合法且分级正确、后端契约基类不可实例化而空实现可实例化、注册表工厂外部注入、service 再导出纯工具。
+
+**自评**
+- 已达成：纯数据工具可脱离装配/后端直接调用，装配与后端符号惰性加载；后端契约显式化为可继承替换的 ABC，第三方可注入工厂或自写适配器而不改库内代码；catalog 向外标明每条工具的依赖级别，测试可按大类分组跑、发版前再全量兜底。
+- 未达成（本轮范围外）：尚未拆分独立 wheel；纯数据层与装配层的包级边界仍在单包内，将来拆包时再按 `dependency` 级别落包；分组关键词按函数名子串匹配、允许交叉，不要求互斥。
+
 ## 本轮落地结果（0.15.16）
 
 **改动**

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import time
+from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -47,11 +48,17 @@ class MattingResult:
         }
 
 
-class MattingBackend:
-    """抠图后端抽象。"""
+class MattingBackend(ABC):
+    """抠图后端抽象。
+
+    外部自写适配器时继承本类并实现 :meth:`segment`；:meth:`ping` 可选覆盖。
+    输入素材路径与 :class:`CharacterArtSpec` 规格，返回 :class:`MattingResult`
+    （前景/蒙版/置信度/风险报告）；不可用时返回带复查标记的结果，不伪装完成。
+    """
 
     key: str = "abstract"
 
+    @abstractmethod
     def segment(self, image_path: str | Path, spec: CharacterArtSpec) -> MattingResult:
         """把输入素材分割为前景与蒙版；具体后端负责像素处理。"""
 
