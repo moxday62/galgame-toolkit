@@ -25,7 +25,7 @@ from .core.variable_dict import VariableDefinition, VariableDictionary
 from .script_tools import ScriptAnalyzer, ScriptValidator, VariableUsageAnalyzer, ConditionAnalyzer
 from .ui.settings import SettingsState
 
-__version__ = "0.15.25"
+__version__ = "0.15.26"
 
 # 装配层惰性符号：名字 -> (模块路径, 属性名)。
 # 首次访问时才 import 对应模块，加载后缓存进模块 globals。

@@ -237,6 +237,11 @@ class ReviewPass:
         suggestion = review.clean_suggested()
         if not suggestion:
             return line
+        # 改判行类型须落在合法枚举内；非法值不回写，避免落出无法校验的结构。
+        if "line_type" in suggestion and not is_valid_line_type(str(suggestion["line_type"])):
+            suggestion.pop("line_type")
+        if not suggestion:
+            return line
         merged = line.to_dict()
         merged.update(suggestion)
         return ScriptLine.from_dict(merged)
@@ -311,6 +316,14 @@ class RuleReviewer(ScriptReviewer):
                 notes.append(f"行类型非法：{line.line_type!r}。")
             if line.line_type in ("emotion", "action", "inner_os") and not line.target:
                 notes.append("动作 / 神态 / OS 行未挂建模目标，建议补角色或表情指令。")
+                criteria.append("action_emotion_untagged")
+            if line.line_type == "environment" and not (line.target or {}).get("background"):
+                notes.append("环境描写行未挂背景目标，建议在 target.background 标注场景卡。")
+                criteria.append("action_emotion_untagged")
+            if line.line_type == "pose" and not any(
+                (line.target or {}).get(key) for key in ("position", "pose", "outfit")
+            ):
+                notes.append("姿势指令行未挂站位 / 姿势 / 服装，建议在 target 补充建模目标。")
                 criteria.append("action_emotion_untagged")
 
             status = REVIEW_PENDING if notes else REVIEW_CONFIRMED

@@ -1305,6 +1305,60 @@ def test_draft_validate_reports_bad_line_type() -> None:
     assert_true(any("行类型" in problem for problem in problems), "非法行类型应被校验捕获")
 
 
+def test_reviewer_flags_environment_and_pose_without_target() -> None:
+    from galgame_toolkit.story_builder.draft import DraftChapter, ScriptDraft
+    from galgame_toolkit.story_builder.review import RuleReviewer
+    from galgame_toolkit.story_builder.scriptline import ScriptLine
+
+    chapter = DraftChapter(
+        chapter_id="x",
+        title="环境姿势",
+        lines=[
+            ScriptLine(line_id="env__000", line_type="environment", text="夜色笼罩小镇"),
+            ScriptLine(line_id="pose__000", line_type="pose", text="侧身立于窗边"),
+            ScriptLine(
+                line_id="env__001",
+                line_type="environment",
+                text="晨光洒进庭院",
+                target={"background": "courtyard"},
+            ),
+            ScriptLine(
+                line_id="pose__001",
+                line_type="pose",
+                text="端坐桌前",
+                target={"position": "center", "pose": "sit"},
+            ),
+        ],
+    )
+    draft = ScriptDraft(title="环境姿势例", chapters=[chapter])
+    review = RuleReviewer().review(draft)
+    pending = set(review.pending_line_ids())
+    assert_true("env__000" in pending, "未挂背景的环境行应待复核")
+    assert_true("pose__000" in pending, "未挂站位/姿势/服装的姿势行应待复核")
+    assert_true("env__001" not in pending, "已挂背景的环境行应通过")
+    assert_true("pose__001" not in pending, "已挂建模目标的姿势行应通过")
+
+
+def test_review_drops_invalid_line_type_suggestion() -> None:
+    from galgame_toolkit.story_builder.draft import DraftChapter, ScriptDraft
+    from galgame_toolkit.story_builder.review import REVIEW_CHANGED, ReviewPass
+    from galgame_toolkit.story_builder.scriptline import ScriptLine
+
+    line = ScriptLine(line_id="d__000", line_type="dialogue", speaker="甲", text="台词")
+    draft = ScriptDraft(title="非法类型", chapters=[DraftChapter(chapter_id="d", title="非法类型", lines=[line])])
+    review = ReviewPass(draft_title=draft.title)
+    review.review_line(
+        line.line_id,
+        status=REVIEW_CHANGED,
+        suggested={"line_type": "bogus", "speaker": "乙"},
+    )
+    applied, dropped = review.apply_to_draft(draft, confirmed_only=False)
+    kept = applied.get_line(line.line_id)
+    assert_true(kept is not None, "建议行不应被剔除")
+    assert_true(kept.line_type == "dialogue", "非法行类型建议不应回写")
+    assert_true(kept.speaker == "乙", "其余合法字段建议仍应回写")
+
+
 def test_annotator_kind_string_passes_through_facade() -> None:
     from galgame_toolkit.toolbox.analysis import adapt_novel_to_script
 
@@ -3945,6 +3999,8 @@ def test_pixelize_parameter_matrix() -> None:
 
 
 def test_pixelize_rejects_out_of_range_params() -> None:
+    if skip_if_missing_image(__name__):
+        return
     from PIL import Image
     from galgame_toolkit.assets.art.pixelize import pixelize_array
 
@@ -5063,6 +5119,8 @@ def main() -> None:
         test_review_pass_applies_change_and_drops_lines,
         test_generate_from_draft_emits_dialogue_nodes,
         test_draft_validate_reports_bad_line_type,
+        test_reviewer_flags_environment_and_pose_without_target,
+        test_review_drops_invalid_line_type_suggestion,
         test_render_loop_collects_scene_without_window,
         test_dialogue_box_scene_maps_settings_assets,
         test_text_layout_wraps_by_chars_and_computes_height,
