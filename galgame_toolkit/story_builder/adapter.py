@@ -116,7 +116,9 @@ class NovelAdapter:
                         )
                 else:
                     main_node.next = next_main
-                main_node.choices = self._build_choices(point, characters, next_main)
+                main_node.choices = self._choices_from_lines(point, next_main) or self._build_choices(
+                    point, characters, next_main
+                )
 
         ending_node = StoryNode(
             id="ending",
@@ -240,6 +242,50 @@ class NovelAdapter:
                 )
             )
         return dialogue_nodes
+
+    @staticmethod
+    def _choices_from_lines(point: Any, next_node: str) -> list[dict[str, Any]] | None:
+        """把剧本中的 ``choice`` 行映射为节点选项。
+
+        同组选项共用 ``branch.group``，组内按 ``option_index`` 排序；``next`` 缺省
+        回退下一主干节点（保持不分支时仍能收拢到下一段）。空文本选项跳过；本段没有
+        选项行时返回 ``None``，由调用方回退到角色路线兜底选项。
+        """
+
+        script_lines = list(getattr(point, "lines", None) or [])
+        choice_lines = [line for line in script_lines if line.get("line_type") == "choice"]
+        if not choice_lines:
+            return None
+
+        groups: dict[str, list[dict[str, Any]]] = {}
+        for line in choice_lines:
+            text = (line.get("text") or "").strip()
+            if not text:
+                continue
+            branch = line.get("branch") or {}
+            group = str(branch.get("group") or "")
+            groups.setdefault(group, []).append({"line": line, "branch": branch, "text": text})
+
+        if not groups:
+            return None
+
+        # 一个节点挂一个选择组：优先取非空 group 的首组，否则按出现顺序平铺。
+        ordered_groups = [group for group in groups if group] or list(groups.keys())
+        chosen = groups[ordered_groups[0]]
+        chosen.sort(key=lambda item: item["branch"].get("option_index", -1))
+
+        choices: list[dict[str, Any]] = []
+        for item in chosen:
+            branch = item["branch"]
+            choices.append(
+                {
+                    "text": item["text"],
+                    "next": branch.get("next") or next_node,
+                    "conditions": list(branch.get("conditions") or []),
+                    "effects": dict(branch.get("effects") or {}),
+                }
+            )
+        return choices or None
 
     @staticmethod
     def _build_choices(

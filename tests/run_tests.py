@@ -1204,6 +1204,84 @@ def test_rule_fallback_emits_no_choice_lines() -> None:
     assert_true(not any(line.line_type == LINE_CHOICE for line in lines), "规则兜底不切分支，不应产选项行")
 
 
+def test_choice_lines_map_to_node_choices() -> None:
+    from galgame_toolkit.story_builder import DraftChapter, NovelAdapter, ScriptDraft
+    from galgame_toolkit.story_builder.scriptline import ScriptLine
+
+    draft = ScriptDraft(
+        title="选项映射",
+        chapters=[DraftChapter(
+            chapter_id="p1",
+            title="第一章",
+            lines=[
+                ScriptLine(line_id="d__000", line_type="dialogue", speaker="甲", text="台词"),
+                ScriptLine(
+                    line_id="c__001",
+                    line_type="choice",
+                    text="转身离开",
+                    branch={"group": "g1", "option_index": 1, "next": "scene_leave",
+                            "conditions": [{"var": "flag_a"}], "effects": {"flag": "route_a"}},
+                ),
+                ScriptLine(
+                    line_id="c__000",
+                    line_type="choice",
+                    text="留下来",
+                    branch={"group": "g1", "option_index": 0, "next": "scene_stay",
+                            "conditions": [], "effects": {"route_point": 1}},
+                ),
+            ],
+        )],
+    )
+    outline = draft.to_outline()
+    result = NovelAdapter().adapt(outline)
+    main = result.script.nodes["p1"]
+    texts = [choice["text"] for choice in main.choices]
+    assert_true(texts == ["留下来", "转身离开"], "选项应按 option_index 排序")
+    leave = next(choice for choice in main.choices if choice["text"] == "转身离开")
+    assert_true(leave["next"] == "scene_leave", "应保留选项分支目标")
+    assert_true(leave["conditions"] == [{"var": "flag_a"}], "应保留选项条件")
+    assert_true(leave["effects"] == {"flag": "route_a"}, "应保留选项副作用")
+
+
+def test_choice_lines_fallback_to_route_choices() -> None:
+    from galgame_toolkit.story_builder import DraftChapter, NovelAdapter, ScriptDraft
+    from galgame_toolkit.story_builder.scriptline import ScriptLine
+
+    draft = ScriptDraft(
+        title="无选项兜底",
+        chapters=[DraftChapter(
+            chapter_id="p1",
+            title="第一章",
+            lines=[ScriptLine(line_id="d__000", line_type="dialogue", speaker="甲", text="台词")],
+        )],
+    )
+    result = NovelAdapter().adapt(draft.to_outline())
+    main = result.script.nodes["p1"]
+    assert_true(len(main.choices) >= 1, "无脚本选项行时应回退到路线兜底选项")
+
+
+def test_choice_empty_text_skipped() -> None:
+    from galgame_toolkit.story_builder import DraftChapter, NovelAdapter, ScriptDraft
+    from galgame_toolkit.story_builder.scriptline import ScriptLine
+
+    draft = ScriptDraft(
+        title="空文本跳过",
+        chapters=[DraftChapter(
+            chapter_id="p1",
+            title="第一章",
+            lines=[
+                ScriptLine(line_id="c__000", line_type="choice", text="   ", branch={"group": "g1"}),
+                ScriptLine(line_id="c__001", line_type="choice", text="有效选项", branch={"group": "g1", "option_index": 0}),
+            ],
+        )],
+    )
+    result = NovelAdapter().adapt(draft.to_outline())
+    main = result.script.nodes["p1"]
+    texts = [choice["text"] for choice in main.choices]
+    assert_true("" not in texts and "   " not in texts, "空文本选项应被跳过")
+    assert_true(texts == ["有效选项"], "应只保留有效文本选项")
+
+
 def test_model_choice_registers_group_and_target() -> None:
     from galgame_toolkit.story_builder import ModelAnnotation, ModelChoice
 
@@ -5176,6 +5254,9 @@ def main() -> None:
         test_scriptline_roundtrip_and_type_validation,
         test_choice_line_roundtrip_keeps_branch,
         test_rule_fallback_emits_no_choice_lines,
+        test_choice_lines_map_to_node_choices,
+        test_choice_lines_fallback_to_route_choices,
+        test_choice_empty_text_skipped,
         test_scriptline_fallback_classifies_lines,
         test_node_carries_structured_script_lines,
         test_draft_serializes_and_roundtrips,
