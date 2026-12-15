@@ -1052,6 +1052,84 @@ def test_cli_draft_and_build_command_roundtrip() -> None:
         assert_true(script_path.exists(), "应生成剧情脚本")
 
 
+def test_novel_adverb_action_phrase_not_speaker() -> None:
+    from galgame_toolkit.toolbox.analysis import adapt_novel_to_script
+
+    novel_text = """
+第一章 归乡
+四叔听见脚步声，极秘密地低声说：“你又来了。”
+阿青抬起头说：“雨停了就走吧。”
+"""
+    response = adapt_novel_to_script(text=novel_text, title="归乡")
+    names = response["report"]["characters"]
+    assert_true(
+        not any("秘密" in name or "抬起" in name for name in names),
+        f"状语/动作短语不应成为角色: {names}",
+    )
+    speakers = [
+        dialogue.get("speaker")
+        for node in response["result"].script.nodes.values()
+        for dialogue in node.meta.get("dialogues", [])
+    ]
+    assert_true(
+        not any("秘密" in s or "抬起" in s for s in speakers if s),
+        f"状语/动作短语不应归属说话人: {speakers}",
+    )
+
+
+def test_novel_main_node_speaker_is_narrator() -> None:
+    from galgame_toolkit.toolbox.analysis import adapt_novel_to_script
+
+    novel_text = """
+第一章 来客
+四叔说：“请进。”
+“就按你说的办。”
+"""
+    result = adapt_novel_to_script(text=novel_text, title="来客")["result"]
+    for node in result.script.nodes.values():
+        if "_dlg_" not in node.id and node.id != "ending":
+            assert_true(
+                node.speaker == "旁白",
+                f"主干叙述节点说话人应为旁白: {node.id}={node.speaker}",
+            )
+
+
+def test_adapter_whiteboard_character_registered() -> None:
+    from galgame_toolkit.story_builder import (
+        CharacterBrief,
+        NovelAdapter,
+        PlotPoint,
+        StoryOutline,
+    )
+
+    point = PlotPoint(
+        point_id="p1",
+        title="第一章",
+        summary="外部剧本。",
+        section_id="section_001",
+        characters=[],
+        dialogues=[{"speaker": "路人甲", "text": "借过一下。"}],
+        lines=[],
+    )
+    outline = StoryOutline(
+        title="白板",
+        plot_points=[point],
+        characters=[CharacterBrief(character_id="si_shu", name="四叔")],
+        scenes=[],
+    )
+    result = NovelAdapter().adapt(outline)
+    manifest_names = list(result.asset_manifest["characters"].keys())
+    assert_true(
+        "路人甲" in manifest_names,
+        f"未登记说话人应补白板角色进素材清单: {manifest_names}",
+    )
+    whiteboard = [b for b in result.outline.characters if b.name == "路人甲"]
+    assert_true(
+        whiteboard and "白板" in " ".join(whiteboard[0].notes),
+        "白板角色卡应标注占位备注",
+    )
+
+
 def test_annotator_rule_injection_matches_default() -> None:
     from galgame_toolkit.story_builder import RuleAnnotator, OutlineBuilder
 
@@ -5245,6 +5323,9 @@ def main() -> None:
         test_novel_import_report_has_stats,
         test_cli_novel_import_command_writes_script,
         test_cli_draft_and_build_command_roundtrip,
+        test_novel_adverb_action_phrase_not_speaker,
+        test_novel_main_node_speaker_is_narrator,
+        test_adapter_whiteboard_character_registered,
         test_annotator_rule_injection_matches_default,
         test_annotator_factory_and_llm_placeholder,
         test_annotator_kind_string_passes_through_facade,

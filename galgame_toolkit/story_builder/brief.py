@@ -18,11 +18,24 @@ DEFAULT_APPELLATIONS = {
     "公公", "大叔", "大婶", "四叔", "四婶", "卫老婆子",
 }
 
-# 说话人谓语：称谓后接这些词时，前/后片段才可能是说话人。
+# 说话人谓语：称谓后接这些言说动词时，前/后片段才可能是说话人。
+# 只收真正的“说/问/答/喊/笑/骂”类动词；语气状语（低声/高声…）单独列为
+# ``DEFAULT_SPEECH_ADVERBS``，不进正则，避免把状语粘连片段误判成人名。
 DEFAULT_SPEECH_VERBS = (
     "说道", "说", "问道", "问", "答道", "答", "喊道", "喊", "叫道", "叫",
-    "笑道", "笑", "骂道", "骂", "追问", "回答", "解释", "补充", "嘀咕",
-    "嚷", "低声", "高声", "轻声", "冷冷", "淡淡",
+    "笑道", "笑", "骂道", "骂", "追问", "回答", "解释", "补充", "嘀咕", "嚷",
+)
+
+# 语气/方式状语副词：出现在动词前修饰说话语气，不是人名。捕获片段命中任一即拒。
+DEFAULT_SPEECH_ADVERBS = (
+    "低声", "高声", "轻声", "冷冷", "淡淡", "暗暗", "偷偷", "悄悄",
+    "连忙", "赶紧", "忽然", "急忙", "秘密", "极秘密",
+)
+
+# 常见动作动词短语：说话人前后粘连的动作描写，不是人名。捕获片段命中任一即拒。
+DEFAULT_ACTION_VERBS = (
+    "抬起", "抬头", "站起", "起身", "转身", "回头", "低头", "点头", "摇头",
+    "上前", "退后", "坐下", "抬手", "挥手", "皱眉", "开口", "张口", "皱眉",
 )
 
 # 称谓在前：林晚说：“…” / 少年道“…”
@@ -136,12 +149,16 @@ class BriefExtractor:
         *,
         appellations: set[str] | list[str] | None = None,
         speech_verbs: tuple[str, ...] | list[str] | None = None,
+        speech_adverbs: tuple[str, ...] | list[str] | None = None,
+        action_verbs: tuple[str, ...] | list[str] | None = None,
         narrative_words: set[str] | list[str] | None = None,
         stop_chars: set[str] | str | None = None,
         night_words: tuple[str, ...] | list[str] | None = None,
     ) -> None:
         self._appellations = set(appellations) if appellations is not None else set(DEFAULT_APPELLATIONS)
         self._speech_verbs = tuple(speech_verbs) if speech_verbs is not None else DEFAULT_SPEECH_VERBS
+        self._speech_adverbs = tuple(speech_adverbs) if speech_adverbs is not None else DEFAULT_SPEECH_ADVERBS
+        self._action_verbs = tuple(action_verbs) if action_verbs is not None else DEFAULT_ACTION_VERBS
         self._narrative_words = set(narrative_words) if narrative_words is not None else set(DEFAULT_NARRATIVE_WORDS)
         self._stop_chars = set(stop_chars) if stop_chars is not None else set(DEFAULT_STOP_CHARS)
         self._night_words = tuple(night_words) if night_words is not None else DEFAULT_NIGHT_WORDS
@@ -247,6 +264,15 @@ class BriefExtractor:
                     spans.append((name, match.start(), match.end()))
         return spans
 
+    def _is_adhesive_adverb(self, name: str) -> bool:
+        """捕获片段是否为状语 / 动作短语粘连（含状语副词、动作动词或状语后缀）。"""
+
+        if any(adverb in name for adverb in self._speech_adverbs):
+            return True
+        if any(verb in name for verb in self._action_verbs):
+            return True
+        return name.endswith(("地", "得", "的"))
+
     @staticmethod
     def _dialogue_span(text: str, line: str) -> tuple[int, int] | None:
         index = text.find(line)
@@ -293,6 +319,8 @@ class BriefExtractor:
         if not any(ch.isalpha() for ch in name):
             return False
         if any(ch in self._stop_chars for ch in name):
+            return False
+        if self._is_adhesive_adverb(name):
             return False
         return True
 

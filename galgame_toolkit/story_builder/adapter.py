@@ -7,7 +7,7 @@ from typing import Any
 
 from ..core.story import StoryNode, StoryScript
 from .art_request import CharacterArtRequest, NodeArtRequest, SceneArtRequest
-from .brief import CharacterBrief, PlotPoint, SceneBrief
+from .brief import BriefExtractor, CharacterBrief, PlotPoint, SceneBrief
 from .outline import StoryOutline
 from .quiz import QuizOption, QuizQuestion
 
@@ -80,8 +80,23 @@ class NovelAdapter:
     def adapt(self, outline: StoryOutline) -> AdaptResult:
         nodes: list[StoryNode] = []
         scenes_by_id = {scene.scene_id: scene for scene in outline.scenes}
-        characters = outline.characters
+        characters = list(outline.characters)
         char_by_name = {brief.name: brief for brief in characters}
+
+        # 白板角色补建：剧本里出现过、但规则角色表未登记的说话人，先建占位角色卡，
+        # 避免对白节点挂不上角色、素材清单也漏登；待模型/人工补全角色设定。
+        for point in outline.plot_points:
+            for dialogue in getattr(point, "dialogues", None) or []:
+                name = (dialogue.get("speaker") or "").strip()
+                if name and name not in char_by_name:
+                    brief = CharacterBrief(
+                        character_id=BriefExtractor._slug(name),
+                        name=name,
+                        role="support",
+                        notes=["规则未登记说话人，白板占位，待模型/人工补角色卡"],
+                    )
+                    characters.append(brief)
+                    char_by_name[name] = brief
 
         if not outline.plot_points:
             nodes.append(
@@ -130,9 +145,11 @@ class NovelAdapter:
         )
         nodes.append(ending_node)
 
+        # 白板角色回写大纲，保证节点挂载、素材清单与角色卡三处口径一致。
+        outline.characters = characters
         script = StoryScript({node.id: node for node in nodes})
-        asset_manifest = self._build_asset_manifest(outline.characters, outline.scenes)
-        art_requests = self._build_art_requests(nodes, outline.characters, outline.scenes)
+        asset_manifest = self._build_asset_manifest(characters, outline.scenes)
+        art_requests = self._build_art_requests(nodes, characters, outline.scenes)
         quiz_questions = self._extract_quiz_questions(outline)
         return AdaptResult(
             script=script,
@@ -153,12 +170,12 @@ class NovelAdapter:
         attributed = [dialogue for dialogue in dialogues if dialogue.get("speaker")]
         unresolved = [dialogue["text"] for dialogue in dialogues if not dialogue.get("speaker")]
 
+        # 主干叙述节点说话人恒为旁白；本段首个归属角色只用于立绘挂载，不改 speaker。
         speaker = NovelAdapter.NARRATOR_SPEAKER
         character: dict[str, Any] | None = None
         primary_brief = characters[0] if characters else None
         if attributed:
             primary_name = attributed[0]["speaker"]
-            speaker = primary_name
             primary_brief = char_by_name.get(primary_name) or primary_brief
         if primary_brief:
             character = {
@@ -201,6 +218,9 @@ class NovelAdapter:
         dialogue_nodes: list[StoryNode] = []
         dialogues = list(getattr(point, "dialogues", None) or [])
         script_lines = list(getattr(point, "lines", None) or [])
+        dialogue_script_lines = [
+            line for line in script_lines if line.get("line_type") == "dialogue"
+        ]
         for index, dialogue in enumerate(dialogues):
             speaker = dialogue.get("speaker", "")
             brief = char_by_name.get(speaker) if speaker else None
@@ -218,10 +238,13 @@ class NovelAdapter:
             if unresolved:
                 tags.append("speaker_unresolved")
 
+            # 先按文本精确匹配结构化行；重复/改写台词匹配不上时，按章节内顺序兜底对齐，
+            # 避免对白节点结构化行挂不上。
             matched_lines = [
-                line for line in script_lines
-                if line.get("line_type") == "dialogue" and line.get("text") == dialogue["text"]
+                line for line in dialogue_script_lines if line.get("text") == dialogue["text"]
             ]
+            if not matched_lines and index < len(dialogue_script_lines):
+                matched_lines = [dialogue_script_lines[index]]
 
             dialogue_nodes.append(
                 StoryNode(

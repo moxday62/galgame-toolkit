@@ -1,0 +1,214 @@
+# 剧情改编链路 · 基础接入说明书
+
+> 面向接手本仓库的开发者 / 外部模型助手。这份文档讲清"积木怎么拼、哪条路径能跑、哪条还是占位"，
+> 避免把**预留接口**误当成**已接通能力**。阅读前先看 README 顶部的实验原型风险声明。
+
+## 1. 一句话定位
+
+本工具库是一组**解耦的小工具积木**：规则兜底链路离线可跑，模型（LLM）适配链路只留了抽象接口与数据契约，
+**真实模型调用由外部自写适配器接入**。库内不内置厂商 SDK、不持有 API key、不在引擎循环里发网络请求。
+
+两条路径填写**同一套中间结构**（`CharacterBrief` / `SceneBrief` / `ScriptLine` / `StoryScript`），
+下游 builder / adapter / exporter 不感知标注来源，可以按需要替换规则、模型或混合适配器。
+
+## 2. 推荐链路
+
+```text
+小说原文 (txt / str)
+   │  NovelParser.parse_text / parse_file        (source.py)
+   ▼
+SourceDocument ── sections[].dialogues[]          (台词切分，speaker 暂为空)
+   │  TextAnnotator.annotate(sections)          (annotator.py / brief.py)
+   │  · 规则：RuleAnnotator（离线兜底，可跑）
+   │  · 模型：外部实现 TextAnnotator 注入（库内 LlmAnnotator 为占位）
+   ▼
+StoryOutline ── characters[] / scenes[] / plot_points[]
+   │  OutlineBuilder.build                       (builder.py)
+   ▼
+ScriptDraft ── chapters[].lines[]（有序结构化行，可序列化 JSON 往返）  (draft.py / scriptline.py)
+   │  ScriptReviewer.review(draft)              (review.py)
+   │  · 规则：RuleReviewer（离线自检，可跑）
+   │  · 模型：外部实现 ScriptReviewer 注入（库内 LlmReviewer 为占位）
+   ▼
+ReviewPass ── 逐行状态 / 意见 / 改判建议
+   │  ReviewPass.apply_to_draft → 确认后回写剧本
+   │  generate_from_draft / NovelAdapter.adapt    (adapter.py)
+   ▼
+StoryScript ── 主干叙述节点 + 独立对白节点 + 选项 + 素材需求卡
+   │  StoryExporter.export                       (exporter.py)
+   ▼
+JSON 剧情脚本 + asset_manifest + art_requests
+```
+
+- **不绕链路直连也行**：外部可以自己构造 `ScriptDraft`（直接填结构化行），跳过解析与标注环节，
+  直接进审查 / 生成；积木之间靠中间结构对接，不强求走完整流水线。
+- **规则直连兜底**：即使不接任何模型，规则链路也能闭环出一份保守剧本；归属拿不准的台词**留空**，不伪造角色。
+
+## 3. 两条路径对照（先看这张表，最容易误解）
+
+| 环节 | 规则路径（现状可跑） | 模型路径（现状占位，需外部实现） |
+|---|---|---|
+| 台词归属 speaker | `RuleAnnotator` + `BriefExtractor`：称谓表 + 言说动词正则 + 就近窗口；覆盖不到留空 | 外部实现 `TextAnnotator.annotate`，回填 `section.dialogues[].speaker` |
+| 角色 / 场景抽取 | 规则抽称谓与场景，落 `CharacterBrief` / `SceneBrief` | 外部适配器按 `ModelCharacter` / `ModelScene` 契约产出，落同一套结构 |
+| 结构化行补全（动作/神态/OS/环境/姿势/选项） | `build_script_lines` 只从原文规则重建；环境/姿势规则层不硬判 | 模型产出 `ScriptLine` / `ModelChoice`，经外部适配器写入 `ScriptDraft` |
+| 剧本审查 | `RuleReviewer` 离线自检，只标疑点不自动改判 | 外部实现 `ScriptReviewer.review`，写 `changed`/`rejected` 与 `suggested` |
+| 网络 / SDK / key | 无 | 库内一律不内置；凭证由调用方经配置或环境变量注入 |
+
+> ⚠️ **不要把"库里有 `LlmAnnotator` / `LlmReviewer`"理解成"已经能调模型"**：这两个类的 `annotate` / `review`
+> 直接 `raise NotImplementedError`。`create_annotator("llm")` 一调用就抛错；`HybridAnnotator()` 未注入模型时
+> 退化为纯规则兜底。命令行 `--annotator` 只能传类型名，**无法在命令行注入外部适配器实例**；实例注入要走 Python 门面。
+
+## 4. 核心积木清单
+
+| 模块 | 职责 | 关键类型 / 函数 | 可替换点 |
+|---|---|---|---|
+| `source.py` | 读取、编码回退（UTF-8 BOM → GB18030）、标题识别、台词切分 | `NovelParser`, `SourceDocument`, `SourceSection`, `DialogueLine` | `chapter_pattern` 可注入；解析器可整体替换 |
+| `brief.py` | 规则角色 / 场景 / 说话人抽取与归属 | `BriefExtractor`, `CharacterBrief`, `SceneBrief`, `PlotPoint` | 称谓 / 谓语 / 副词 / 动作动词 / 停用词 / 氛围词表均可构造覆盖 |
+| `annotator.py` | 标注器抽象 + 模型输出契约 | `TextAnnotator`, `RuleAnnotator`, `LlmAnnotator`, `HybridAnnotator`, `create_annotator`, `ModelAnnotation`, `ModelDialogue`, `ModelCharacter`, `ModelScene`, `ModelChoice`, `is_valid_model_name` | 实现 `TextAnnotator` 接口即可替换 |
+| `builder.py` | 大纲构建：剧情点、角色、场景、结构化行 | `OutlineBuilder` | 标注器注入 |
+| `scriptline.py` | 格式化剧本中间表示（八类结构化行） | `ScriptLine`, `LINE_TYPES`, `build_script_lines`, `EXAMPLE_SCRIPT_LINE`, `EXAMPLE_CHOICE_LINE` | 外部可直接构造行 |
+| `draft.py` | 批量格式化剧本容器，JSON 往返 / 校验 / 还原大纲 | `ScriptDraft`, `DraftChapter` | 可外部直接构造导入 |
+| `review.py` | 审查中间表示与改判回写 | `ReviewPass`, `LineReview`, `RuleReviewer`, `LlmReviewer`, `create_reviewer` | 实现 `ScriptReviewer` 接口即可替换 |
+| `adapter.py` | 大纲 → 引擎节点 / 选项 / 素材卡 | `NovelAdapter`, `AdaptResult` | 文案模板集中在类常量，可覆盖 |
+| `exporter.py` | 导出 JSON 剧本 | `StoryExporter` | — |
+| `toolbox/analysis.py` | 纯数据门面（不依赖引擎装配 / 后端进程） | `adapt_novel`, `adapt_novel_to_script`, `build_script_draft`, `review_script_draft`, `generate_from_draft` | 标注器 / 审查器实例透传 |
+
+## 5. 数据契约
+
+### 5.1 `ScriptLine` 八类行（`scriptline.py`）
+
+| `line_type` | 含义 | 主要字段 |
+|---|---|---|
+| `dialogue` | 角色台词 | `speaker` 说话人，`text` 台词 |
+| `narration` | 旁白 / 叙述 | `speaker` 留空 |
+| `action` | 动作描写 | `target.character_id` |
+| `emotion` | 神态 / 表情 | `target.expression` |
+| `inner_os` | 内心 OS | `speaker` 为主角 |
+| `environment` | 环境 / 场景描写 | `target.background` |
+| `pose` | 建模 / 姿势 / 站位 / 服装 | `target.position/pose/outfit` |
+| `choice` | 主角 / 玩家可选项 | `branch` 承载分组与路由 |
+
+`target`（建模 / 场景指令）与 `branch`（分支路由）**分离填写，不混填**：
+
+```jsonc
+// target
+{ "character_id": "shen_qing", "expression": "smile", "position": "center",
+  "pose": null, "outfit": "default", "background": null }
+
+// branch（仅 choice 行）
+{ "group": "reply_001", "option_index": 0, "next": "scene_stay",
+  "conditions": [], "effects": {} }
+```
+
+- 选项成组：同组选项共用 `branch.group`，`option_index` 从 0 起；先做不分支剧情时 `next` / `conditions` / `effects` 可留空。
+- 归属不确定的说话人**留空**，不伪造角色；行类型非法时审查回写会剔除该字段。
+
+### 5.2 模型输出契约（`annotator.py`）
+
+- `ModelDialogue(speaker, text)`：一段台词的说话人（空串 = 未归属）与原文。
+- `ModelCharacter(name, role, personality, relationships)`：角色候选。
+- `ModelScene(name, atmosphere)`：场景候选。
+- `ModelChoice(text, next, conditions, effects, group, option_index)`：选项。
+- `ModelAnnotation(section_id, dialogues, characters, scenes, choices)`：按章节归组。
+
+模型产出落表前过 `is_valid_model_name`：长度 2–12、须含文字字符、命中停用字 / 叙事词即拒、去重；
+其他语种可在调用时传入覆盖后的叙事词 / 停用词表。**该校验只作用于角色名落表，不拦截台词 `speaker` 回填。**
+
+### 5.3 引擎选项结构（`core/story.py`）
+
+节点 `choices` 为 `list[dict]`，每条：`{ "text": str, "next": str, "conditions"?: list[dict], "effects"?: dict }`；
+加载校验要求 `text` 与 `next` 必备。运行时选项按 `conditions` 隐藏，选中先 `apply_effects` 再跳 `next`。
+
+## 6. 自写适配器怎么接
+
+### 6.1 标注适配器（替代 / 补充规则归属）
+
+```python
+from galgame_toolkit.story_builder import TextAnnotator, AnnotationResult, SourceSection
+
+class MyLlmAnnotator(TextAnnotator):
+    def annotate(self, sections: list[SourceSection]) -> AnnotationResult:
+        # 1. 调用你的模型，按 ModelAnnotation 契约组织输出；
+        # 2. 回填 section.dialogues[].speaker（不确定留空）；
+        # 3. 映射成 CharacterBrief / SceneBrief 返回。
+        ...
+```
+
+注入 Python 门面：
+
+```python
+from galgame_toolkit.toolbox.analysis import adapt_novel_to_script
+
+resp = adapt_novel_to_script(text=novel_text, annotator=MyLlmAnnotator())
+```
+
+混合（规则兜底 + 模型补位）：
+
+```python
+from galgame_toolkit.story_builder import HybridAnnotator, RuleAnnotator
+
+annotator = HybridAnnotator(fallback=RuleAnnotator(), model=MyLlmAnnotator())
+```
+
+### 6.2 审查适配器（模型逐条复核剧本）
+
+```python
+from galgame_toolkit.story_builder import ScriptReviewer, ReviewPass, ScriptDraft
+
+class MyLlmReviewer(ScriptReviewer):
+    def review(self, draft: ScriptDraft) -> ReviewPass:
+        # 逐条复核；通过写 confirmed，需改判写 changed + suggested，
+        # 不采纳写 rejected。suggested 只允许覆盖：line_type/speaker/text/
+        # parenthetical/target。
+        ...
+```
+
+注入：`review_script_draft(draft, reviewer=MyLlmReviewer())`。
+
+### 6.3 直接构造剧本（绕开解析 / 标注）
+
+模型 / 人工逐条改完的 `ScriptDraft` 可序列化为 JSON，经 `ScriptDraft.from_dict` 读回，
+再 `generate_from_draft(draft, review_pass=...)` 一键生成章节与对话框节点。
+
+## 7. 现成流水线与 CLI 对照
+
+| 目的 | Python 门面 | CLI 命令 |
+|---|---|---|
+| 小说 → 可运行脚本（一条龙） | `adapt_novel_to_script(text=..., file_path=..., annotator=...)` | `novel-import <file> --out <dir-or-json> [--title] [--annotator rule\|llm\|hybrid]` |
+| 小说 → 可审查格式化剧本 | `build_script_draft(document, annotator=...)` | `novel-draft <file> --out <draft.json> [--review <review.json>] [--annotator ...]` |
+| 跑一轮剧本审查 | `review_script_draft(draft, reviewer=...)` | （随 `novel-draft --review` 输出） |
+| 审查确认后一键生成 | `generate_from_draft(draft, review_pass=..., confirmed_only=...)` | `draft-build <draft.json> [--review <review.json>] --out <script.json> [--include-pending]` |
+
+- CLI `--annotator` / `--reviewer` 缺省均为规则实现；传 `llm` 会落到占位类并在调用时抛错。
+- `draft-build --include-pending` 保留未确认 / 待复核行；缺省只生成已确认或已改判的行。
+
+## 8. 现状边界（未接通 / 规则局限，别当成已实现）
+
+- **模型标注 / 模型审查是占位**：真实回填、真实 prompt、真实模型回填结构化行均未在库内实现。
+- **模型直接产出的结构化行**（动作 / 神态 / OS / 环境 / 姿势 / 选项）在门面 `build_script_draft` 链路里没有自动入口；
+  需外部适配器构造 `ScriptDraft` 后导入。
+- **规则归属局限**：散文中罕见人名、第一人称说话人、跨句指代、非中文称谓多靠正则与就近窗口，覆盖不到即留空；
+  规则词表可在构造 `BriefExtractor` 时覆盖，但通用语义理解不在规则层承诺范围。
+- **白板角色**：一键导入时，剧本里出现过但角色表未登记的说话人会自动补一张占位角色卡（`notes` 标注"白板占位，待模型/人工补角色卡"），
+  保证节点挂载、素材清单与角色卡三处口径一致；占位卡不代表已有立绘或设定。
+- **多选择组**：当前一个节点只挂一个选择组（取非空 `group` 首组）；多组选项留待后续。
+- **环境 / 姿势行的演出落地**、**pose 字段与角色状态对齐**、**按本段出场角色收窄角色表** 等仍为后续项。
+
+## 9. 常见误解 Q&A
+
+**Q：报告里归属错配，是不是模型画线没生效？**
+A：先确认跑的是哪条路径。默认 `rule` / CLI 不传 `--annotator` 时全程规则兜底；模型路径未注入外部适配器时同样退化为规则。
+归属错配在这种情况下是规则边界问题，与模型无关。
+
+**Q：模型给了角色名，为什么角色表里没有？**
+A：角色名落表前过 `is_valid_model_name`（长度 / 文字字符 / 停用词 / 叙事词 / 去重）；短称谓、单字名、非中文译名可能被拦。
+台词 `speaker` 回填不受该校验约束，但角色卡要进表才会挂立绘与素材卡。
+
+**Q：主干叙述节点上为什么挂了角色名？**
+A：已修正——主干叙述节点 `speaker` 恒为"旁白"；本段首个归属角色只用于立绘挂载，不改说话人。
+
+**Q：未登记说话人为什么在素材清单里找不到？**
+A：已补白板角色自动登记；若仍缺失，检查是否走了外部直接构造的 `ScriptDraft`，其 `characters` 需与 `chapters[].lines[].speaker` 对齐。
+
+**Q：库内置了哪个模型 / 用什么 key？**
+A：都没有。库内不内置厂商 SDK、不持 key、不发网络请求；模型接入是外部适配器的职责。
