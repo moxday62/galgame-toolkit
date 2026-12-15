@@ -974,6 +974,36 @@ def test_novel_characters_drop_narrative_phrases() -> None:
     assert_true("大家" not in names, "代词群体不应作为角色")
 
 
+def test_novel_plain_quote_dialogue_extracted() -> None:
+    from galgame_toolkit.toolbox.analysis import adapt_novel_to_script
+
+    novel_text = """
+第一章 来客
+林晚说: "请进。"
+"就按你说的办。"林晚答道。
+"""
+    response = adapt_novel_to_script(text=novel_text, title="直引号")
+    report = response["report"]
+    assert_true(report["dialogue_lines"] == 2, f"直引号配对应切出两行台词: {report}")
+    assert_true("林晚" in report["characters"], "称谓在前/在后都应归属林晚并进入角色表")
+    assert_true(report["attributed_lines"] == 2, "两行直引号台词都应归属")
+    assert_true(all("按你" not in name for name in report["characters"]), "称谓在后不应抽出台词内片段脏名")
+
+
+def test_novel_attributed_speaker_enters_character_list() -> None:
+    from galgame_toolkit.toolbox.analysis import adapt_novel_to_script
+
+    # 未知称谓只出现一次，归属成功后仍应进角色清单，避免节点 speaker 悬空。
+    novel_text = """
+第一章 雨巷
+沈青说：“雨停了。”
+"""
+    response = adapt_novel_to_script(text=novel_text, title="雨巷")
+    report = response["report"]
+    assert_true("沈青" in report["characters"], "归属成功的未知说话人应进入角色清单")
+    assert_true(report["attributed_lines"] == 1, "归属台词应计入归属数")
+
+
 def test_novel_import_report_has_stats() -> None:
     from galgame_toolkit.toolbox.analysis import adapt_novel_to_script
 
@@ -4725,6 +4755,8 @@ def main() -> None:
         test_novel_variant_chapter_titles_recognized,
         test_novel_dialogue_attribution_first_speaker,
         test_novel_characters_drop_narrative_phrases,
+        test_novel_plain_quote_dialogue_extracted,
+        test_novel_attributed_speaker_enters_character_list,
         test_novel_import_report_has_stats,
         test_cli_novel_import_command_writes_script,
         test_render_loop_collects_scene_without_window,

@@ -25,11 +25,11 @@ SPEECH_VERBS = (
 
 # 称谓在前：林晚说：“…” / 少年道“…”
 _SPEAKER_BEFORE = re.compile(
-    r"(?P<name>[一-龥]{2,4})(?:" + "|".join(SPEECH_VERBS) + r")[道着了过着]?[：:]?[“「]?"
+    r'(?P<name>[一-龥]{2,4})(?:' + "|".join(SPEECH_VERBS) + r')[道着了过着]?[：:]?[“「"]?'
 )
 # 称谓在后：“…”她答道 / “…”林晚解释
 _SPEAKER_AFTER = re.compile(
-    r"[”」][^，。]{0,10}?(?P<name>[一-龥]{2,4})(?:" + "|".join(SPEECH_VERBS) + r")"
+    r'[”」"][的了]?(?P<name>[一-龥]{2,4})(?:' + "|".join(SPEECH_VERBS) + r")"
 )
 
 # 叙述环境、方位、时间、常见动作短语：不作为角色候选。
@@ -50,6 +50,7 @@ STOP_CHARS = set(
     "者所然焉哉乎矣若如似像比顺朝往由自到于为虽但竟偏仅刚忽渐反倒"
     "共同跟和与及或并因故只还曾都复乃即若则焉耳"
     "高低清淡声响步脚问应嚷追嘀咕回解释充补道喊叫嚷"
+    "你我按哪咋俺您咱们谁某些个又亦且兼或倘若"
 )
 
 
@@ -127,16 +128,29 @@ class BriefExtractor:
         found: dict[str, CharacterBrief] = {}
         full_text = "\n".join(section.text for section in sections)
 
+        # 先统一回填台词归属，再收集归属说话人。
         for section in sections:
             self._attribute_section(section)
+        attributed_names = {
+            dialogue.speaker
+            for section in sections
+            for dialogue in section.dialogues
+            if dialogue.speaker
+        }
+
+        for section in sections:
             section_id = section.section_id
             speakers = self._candidate_speakers(section)
 
             for name in speakers:
                 if not self._is_valid_name(name):
                     continue
-                # 称谓表内高置信直接收；未知称谓需在全文重复出现，挡掉一次性短语粘连。
-                if name not in KNOWN_APPELLATIONS and full_text.count(name) < 2:
+                # 称谓表内高置信直接收；归属成功的说话人直接收；其余未知称谓需全文重复出现，挡掉一次性短语粘连。
+                if (
+                    name not in KNOWN_APPELLATIONS
+                    and name not in attributed_names
+                    and full_text.count(name) < 2
+                ):
                     continue
                 character_id = self._slug(name)
                 lines = [dlg.text for dlg in section.dialogues if dlg.speaker == name]

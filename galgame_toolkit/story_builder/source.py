@@ -20,8 +20,8 @@ CHAPTER_PATTERN = re.compile(
     r")"
 )
 
-# 引号台词：中文弯引号与直角引号
-QUOTE_PATTERN = re.compile(r"[“「]([^”」]+)[”」]")
+# 引号台词：中文弯引号、直角引号与直引号配对
+QUOTE_PATTERN = re.compile(r'[“「"]([^”」"]+)[”」"]')
 
 # 读取顺序：先 UTF-8（含 BOM），再回退 GB18030（中文网文/老书常见编码）
 READ_ENCODINGS = ("utf-8-sig", "gb18030")

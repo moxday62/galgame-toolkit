@@ -1,6 +1,6 @@
 # Galgame Python 工具库
 
-一个面向 AI 剧情生成与视觉小说开发的 Python 函数库，覆盖剧情节点、分支选项、变量好感度、条件标签、存档回滚、对话回顾、资源注册、演出指令、设置项、插件扩展、基础输入交互和素材探测。当前版本：`0.15.20`。
+一个面向 AI 剧情生成与视觉小说开发的 Python 函数库，覆盖剧情节点、分支选项、变量好感度、条件标签、存档回滚、对话回顾、资源注册、演出指令、设置项、插件扩展、基础输入交互和素材探测。当前版本：`0.15.21`。
 
 > ## ⚠️ 实验原型 · 未经过严谨测试（请先阅读）
 >
@@ -388,7 +388,7 @@ frame = engine.next()
 - `analyze_script`：分析节点可达性与结局；
 - `collect_script_resources`：收集剧本引用的背景、CG、角色、UI 和音频；
 - `probe_resources`：扫描本地素材缺失情况；
-- `parse_novel_text/parse_novel_file`：解析小说章节；`parse_novel_file` 依次回退 UTF-8（含 BOM）/ GB18030，缺文件、空文档或编码无法识别时抛 `NovelParseError`；
+- `parse_novel_text/parse_novel_file`：解析小说章节；`parse_novel_file` 依次回退 UTF-8（含 BOM）/ GB18030，缺文件、空文档或编码无法识别时抛 `NovelParseError`；台词切分兼容弯引号、直角引号与直引号 `"..."`；
 - `adapt_novel`：转换为可运行剧本与素材需求；
 - `adapt_novel_to_script`：解析 → 大纲/改编 → 可选导出一条龙，响应带 `report`（角色数、台词行数、已归属/未归属台词数、节点数）；
 - `export_adapted_script`：导出改编 JSON；
