@@ -45,6 +45,66 @@
 1. ~~可选：抽象渲染/场景接口，便于接入 Web/Godot/Unity 后端~~（0.15.13 已落地为 `SceneSource` / `SceneBuilder` 协议；真实跨引擎后端接入仍属后续专项）。
 2. 复核 `assets/` 与 `rig/` 之间的兄弟层引用：probe 已方法内惰性加载，rig 包级已惰性导出，方向合规（L1 平级纯解析），无需下沉。
 
+## 本轮落地结果（0.15.25）
+
+**改动**
+- 批量格式化剧本：新增 `story_builder/draft.py`，`ScriptDraft` / `DraftChapter` 按章节组织结构化行，行序写入 `meta.order`，支持 JSON 往返与结构校验（行类型合法、line_id 唯一、行序连续）；`from_outline` 从大纲生成，`to_outline` 还原大纲复用既有投递链路。
+- 审查中间表示：新增 `story_builder/review.py`，`LineReview` / `ReviewPass` 逐条记录状态（pending / confirmed / changed / rejected）、意见、改判建议与命中原则；`REVIEW_CRITERIA` 围绕剧本情景表达（台词归属、旁白边界、动作神态 OS 拆分、小说手法适配剧本）；`RuleReviewer` 离线自检，`LlmReviewer` 占位，`ScriptReviewer` 接口可替换。
+- 一键生成：门面补 `build_script_draft` / `review_script_draft` / `generate_from_draft`；审查结论回写剧本（剔除 rejected、confirmed_only 剔除未确认行、changed 回写建议）后还原大纲，生成主干 / 对白节点。
+
+**自测**
+- 全量回归 **234 项通过、0 失败、0 跳过**（228 + 6 新夹具）；`compileall` 干净；分层扫描总相对导入 297 条、反向/可疑 78，新增均为 L2→L1 门面向下调用，无 L1/L0→L2 反向边。
+- 新增用例：剧本序列化往返与行序、多章节分组、规则自检标记未归属、审查改判回写与剔除、一键生成对白节点、非法行类型校验。
+
+**自评**
+- 已达成：划线后行自带归属并按序排成可导入剧本；审查环节可逐条复核改判并保留原则记录；审查确认后一键出章节与对话框；结构对模型可读可写，规则兜底闭环，外部适配器可替换。
+- 未达成（后续）：模型审查器真实 prompt / 回填、环境描写与姿势指令的规则识别、`pose` 字段与 `CharacterState` 对齐；其余 P2 占位同 0.15.24。
+
+## 本轮落地结果（0.15.24）
+
+**改动**
+- 格式剧本中间表示：新增 `story_builder/scriptline.py`，`ScriptLine` 把台词/旁白/动作/神态/内心 OS/环境/建模姿势拆成结构化行（`line_id/line_type/speaker/text/parenthetical/target/source_section/meta`），行类型枚举与 `is_valid_line_type` 校验，`to_dict/from_dict` 往返。
+- 规则兜底：`build_script_lines` 从段落与括号片段粗分类——引号台词→dialogue，正文→narration，括号按提示词粗分 inner_os/emotion/action；环境描写与建模姿势指令规则层不硬判，留待模型适配器补全。
+- 节点槽位：`PlotPoint`→`OutlineBuilder`→`StoryNode` 贯通 `lines`；主干节点携带本段全部结构化行，对白节点按文本匹配对应 dialogue 行；渲染图层与对话框分层沿用既有 `RenderScene`/`StoryNode` 字段，动作/神态/OS 不再压进台词文本。
+
+**自测**
+- 全量回归 **228 项通过、0 失败、0 跳过**（225 + 3 新夹具）；`compileall` 干净；分层扫描总相对导入 286 条、反向/可疑 76，无新增 L1/L0→L2 反向边。
+- 新增用例：序列化往返与行类型校验、括号粗分类（dialogue/narration/emotion/inner_os）、主干/对白节点结构化行投递。
+
+**自评**
+- 已达成：旁白与环境独立成要素，动作/神态/OS 不再压进台词；结构契约对模型可读可写，规则兜底生成基础行，模型适配器照结构补全；推荐路径不绑死，规则直连仍兜底。
+- 未达成（后续）：环境描写与建模姿势指令的规则识别、`pose` 字段与 `CharacterState` 对齐、模型适配器对 ScriptLine 的真实回填；其余 P2 占位同 0.15.23。
+
+## 本轮落地结果（0.15.23）
+
+**改动**
+- 逐行投递链路：`NovelAdapter` 把标注后的台词按顺序落成独立对白节点直接喂引擎，未归属台词单独成节点并打 `speaker_unresolved` 标记；主干节点承载旁白/概括，台词原文进入节点文本。
+- 规则层去中文耦合：`BriefExtractor` 称谓/谓语/叙事词/停用字/氛围词表抽为构造可注入，人名校验从强制汉字放宽到通用文字字符；`NovelParser` 章节正则可注入并补通用英文标题分支；adapter 文案模板集中为类常量可覆盖。
+- 模型标注契约：新增 `ModelDialogue` / `ModelCharacter` / `ModelScene` / `ModelAnnotation` 原始输出契约与 `is_valid_model_name` 落表前校验；`HybridAnnotator` 规则兜底 + 模型补位，未注入模型时退化为纯规则闭环；工厂支持 `rule` / `llm` / `hybrid`。
+
+**自测**
+- 全量回归 **225 项通过、0 失败、0 跳过**（222 + 3 新夹具）；`compileall` 干净；分层扫描总相对导入 283 条、反向/可疑 76，无新增 L1/L0→L2 反向边。
+- 新增用例：混合标注器无模型退化为规则结果、合并模型优先并补充规则条目、模型名合法性校验过滤脏名。
+
+**自评**
+- 已达成：切割文本按序入游戏的投递链路打通；规则层中文耦合点隔离为可配置/可替换，非中文至少能切割不崩；模型标注输入输出契约与混合回退骨架就位。
+- 未达成（后续）：LLM 真实适配器的 prompt/回填实现、低置信片段交模型的置信阈值策略、模型产出关系/性格/场景氛围的富信息抽取；概括截断、选项套话、问答占位、美术卡空泛、场景跨章复用仍为 P2 占位。
+
+## 本轮落地结果（0.15.22）
+
+**改动**
+- 新增 `story_builder/annotator.py`：抽出 `TextAnnotator` 标注器抽象，`RuleAnnotator` 平移既有 `BriefExtractor`（行为等价），`LlmAnnotator` 为占位待外部实现，`create_annotator(kind)` 按类型名创建。
+- `OutlineBuilder` 构造注入标注器，默认 `RuleAnnotator()`；门面 `adapt_novel` / `adapt_novel_to_script` 透传 `annotator`（实例或类型名 `rule` / `llm`）；CLI `novel-import` 增 `--annotator`，默认 `rule`。
+- 两条路径填写同一套 `CharacterBrief` / `SceneBrief` / `DialogueLine` 中间结构，下游 builder、adapter 与脚本格式不感知标注来源。
+
+**自测**
+- 全量回归 **222 项通过、0 失败、0 跳过**；`compileall` 干净；分层扫描总相对导入 283 条、反向/可疑 76，无新增 L1/L0→L2 反向边；`toolbox.analysis -> story_builder.annotator` 为合法 L2→L1 向下调用。
+- 新增用例：显式规则标注器与默认结果一致、工厂类型名与 LLM 占位抛 `NotImplementedError`、未知类型抛 `ValueError`、门面类型名透传。
+
+**自评**
+- 已达成：规则归属/角色抽取从 builder 内部解耦为可替换积木，外部可自写规则/模型/混合适配器接入；库内不内置厂商 SDK、不持 API key、不把模型调用写进引擎循环。
+- 未达成（后续）：LLM 真实标注的 prompt schema 与回填校验、规则先跑 + 低置信片段交模型的混合回退、模型产出的名称合法性/去重/停用词后置校验闭环。
+
 ## 本轮落地结果（0.15.21）
 
 **改动**

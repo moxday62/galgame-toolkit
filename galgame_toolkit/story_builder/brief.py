@@ -3,37 +3,40 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 import re
 import unicodedata
 
 from .source import DialogueLine, SourceSection
 
 
-# 常见身份/亲属称谓：规则层可直接识别的候选；项目专属人名应在 LLM 适配器或配置层补充。
-KNOWN_APPELLATIONS = {
+# 常见身份/亲属称谓（默认中文表）；项目专属人名或其他语种称谓应在构造抽取器时
+# 覆盖 ``appellations``，或在 LLM 适配器 / 配置层补充。
+DEFAULT_APPELLATIONS = {
     "少年", "少女", "男子", "女子", "青年", "老人", "男孩", "女孩",
     "老师", "同学", "客人", "路人", "老板", "店员", "仆人", "婆婆",
-    "公公", "大叔", "大婶", "女孩", "男孩", "四叔", "四婶", "卫老婆子",
+    "公公", "大叔", "大婶", "四叔", "四婶", "卫老婆子",
 }
 
 # 说话人谓语：称谓后接这些词时，前/后片段才可能是说话人。
-SPEECH_VERBS = (
+DEFAULT_SPEECH_VERBS = (
     "说道", "说", "问道", "问", "答道", "答", "喊道", "喊", "叫道", "叫",
     "笑道", "笑", "骂道", "骂", "追问", "回答", "解释", "补充", "嘀咕",
     "嚷", "低声", "高声", "轻声", "冷冷", "淡淡",
 )
 
 # 称谓在前：林晚说：“…” / 少年道“…”
+# 名字字符类用通用文字字符（字母/汉字/假名等），不再限定汉字；捕获后再按停用字过滤。
 _SPEAKER_BEFORE = re.compile(
-    r'(?P<name>[一-龥]{2,4})(?:' + "|".join(SPEECH_VERBS) + r')[道着了过着]?[：:]?[“「"]?'
+    r'(?P<name>[^\W\d_]{2,12})(?:' + "|".join(DEFAULT_SPEECH_VERBS) + r')[道着了过着]?[：:]?[“「"]?'
 )
 # 称谓在后：“…”她答道 / “…”林晚解释
 _SPEAKER_AFTER = re.compile(
-    r'[”」"][的了]?(?P<name>[一-龥]{2,4})(?:' + "|".join(SPEECH_VERBS) + r")"
+    r'[”」"][的了]?(?P<name>[^\W\d_]{2,12})(?:' + "|".join(DEFAULT_SPEECH_VERBS) + r")"
 )
 
 # 叙述环境、方位、时间、常见动作短语：不作为角色候选。
-NARRATIVE_WORDS = {
+DEFAULT_NARRATIVE_WORDS = {
     "系统", "旁白", "主角", "旧书", "书店", "雨水", "屋檐", "身后", "巷口",
     "书页", "旧地图", "钟楼", "城市", "边缘", "长街", "雨夜", "雾里", "钟声",
     "门口", "房间", "屋里", "窗外", "路上", "手里", "面前", "身后", "旁边",
@@ -43,7 +46,7 @@ NARRATIVE_WORDS = {
 }
 
 # 虚词/副词/代词/方位/连词/语气字：名字片段含这些字通常是状语或动词短语，不是人名/称谓。
-STOP_CHARS = set(
+DEFAULT_STOP_CHARS = set(
     "地得着了过着后却也就又很太正已便才先再最被把将向从对在给让叫使"
     "她他它这那一不没且而要淡定问答说哭笑骂看听想知道"
     "之的得其此怎谁多处各吞吐寒暄切简洁赶紧工短今昨内外上下中左右旁"
@@ -52,6 +55,9 @@ STOP_CHARS = set(
     "高低清淡声响步脚问应嚷追嘀咕回解释充补道喊叫嚷"
     "你我按哪咋俺您咱们谁某些个又亦且兼或倘若"
 )
+
+# 命中即判为夜晚氛围的环境词（默认中文）；其他语种可在构造抽取器时覆盖。
+DEFAULT_NIGHT_WORDS = ("夜", "灯", "月光")
 
 
 @dataclass
@@ -112,6 +118,7 @@ class PlotPoint:
     section_id: str
     characters: list[str] = field(default_factory=list)
     dialogues: list[dict[str, str]] = field(default_factory=list)
+    lines: list[dict[str, Any]] = field(default_factory=list)
     scene_id: str | None = None
     beat_type: str = "narrative"
     tags: list[str] = field(default_factory=list)
@@ -120,9 +127,24 @@ class PlotPoint:
 class BriefExtractor:
     """规则化抽取角色、场景与剧情点。
 
-    第一版只做保守抽取：先按「称谓 + 说话谓语」归属台词，再用称谓表兜底；
-    不确定的内容放进 notes，留给人工或 LLM 复核。不把任意 2–4 字片段当成角色。
+    词表（称谓 / 谓语 / 叙事词 / 停用字 / 氛围词）均可在构造时覆盖，默认中文表；
+    规则层只做保守兜底，归属不确定的内容留空交人工或 LLM 复核。
     """
+
+    def __init__(
+        self,
+        *,
+        appellations: set[str] | list[str] | None = None,
+        speech_verbs: tuple[str, ...] | list[str] | None = None,
+        narrative_words: set[str] | list[str] | None = None,
+        stop_chars: set[str] | str | None = None,
+        night_words: tuple[str, ...] | list[str] | None = None,
+    ) -> None:
+        self._appellations = set(appellations) if appellations is not None else set(DEFAULT_APPELLATIONS)
+        self._speech_verbs = tuple(speech_verbs) if speech_verbs is not None else DEFAULT_SPEECH_VERBS
+        self._narrative_words = set(narrative_words) if narrative_words is not None else set(DEFAULT_NARRATIVE_WORDS)
+        self._stop_chars = set(stop_chars) if stop_chars is not None else set(DEFAULT_STOP_CHARS)
+        self._night_words = tuple(night_words) if night_words is not None else DEFAULT_NIGHT_WORDS
 
     def extract_characters(self, sections: list[SourceSection]) -> list[CharacterBrief]:
         found: dict[str, CharacterBrief] = {}
@@ -147,7 +169,7 @@ class BriefExtractor:
                     continue
                 # 称谓表内高置信直接收；归属成功的说话人直接收；其余未知称谓需全文重复出现，挡掉一次性短语粘连。
                 if (
-                    name not in KNOWN_APPELLATIONS
+                    name not in self._appellations
                     and name not in attributed_names
                     and full_text.count(name) < 2
                 ):
@@ -178,7 +200,7 @@ class BriefExtractor:
             text = section.text
             section_id = section.section_id
             title = section.title
-            atmosphere = "夜晚" if any(word in text for word in ["夜", "灯", "月光"]) else "日常"
+            atmosphere = "夜晚" if any(word in text for word in self._night_words) else "日常"
             scenes.append(
                 SceneBrief(
                     scene_id=f"scene_{index + 1:03d}",
@@ -206,11 +228,10 @@ class BriefExtractor:
             if nearest is not None and self._is_valid_name(nearest):
                 dialogue.speaker = nearest
 
-    @staticmethod
-    def _speaker_spans(text: str) -> list[tuple[str, int, int]]:
+    def _speaker_spans(self, text: str) -> list[tuple[str, int, int]]:
         spans: list[tuple[str, int, int]] = []
         # 已知称谓表优先：直接定位出现位置，不受谓语粘连影响。
-        for appellation in KNOWN_APPELLATIONS:
+        for appellation in self._appellations:
             start = 0
             while True:
                 index = text.find(appellation, start)
@@ -221,8 +242,8 @@ class BriefExtractor:
         # 正则补未知称谓；捕获后清洗并按有效人名过滤，挡掉状语/动词短语。
         for pattern in (_SPEAKER_BEFORE, _SPEAKER_AFTER):
             for match in pattern.finditer(text):
-                name = _clean_name(match.group("name"))
-                if _is_valid_name(name):
+                name = self._clean_name(match.group("name"))
+                if self._is_valid_name(name):
                     spans.append((name, match.start(), match.end()))
         return spans
 
@@ -259,14 +280,21 @@ class BriefExtractor:
         for dialogue in section.dialogues:
             if dialogue.speaker and self._is_valid_name(dialogue.speaker):
                 names.append(dialogue.speaker)
-        for appellation in KNOWN_APPELLATIONS:
+        for appellation in self._appellations:
             if appellation in section.text and appellation not in names:
                 names.append(appellation)
         return names
 
-    @staticmethod
-    def _is_valid_name(name: str) -> bool:
-        return _is_valid_name(name)
+    def _is_valid_name(self, name: str) -> bool:
+        if not name or name in self._narrative_words:
+            return False
+        if not (2 <= len(name) <= 12):
+            return False
+        if not any(ch.isalpha() for ch in name):
+            return False
+        if any(ch in self._stop_chars for ch in name):
+            return False
+        return True
 
     @staticmethod
     def _role_hint(name: str) -> str:
@@ -279,25 +307,12 @@ class BriefExtractor:
         slug = unicodedata.normalize("NFKD", name).lower()
         return "".join(ch if ch.isalnum() else "_" for ch in slug).strip("_")
 
+    def _clean_name(self, raw: str) -> str:
+        """剥离名字片段首尾粘连的虚词/状语字，保留中间称谓。"""
 
-def _clean_name(raw: str) -> str:
-    """剥离名字片段首尾粘连的虚词/状语字，保留中间称谓。"""
-
-    name = raw.strip()
-    while name and name[0] in STOP_CHARS:
-        name = name[1:]
-    while name and name[-1] in STOP_CHARS:
-        name = name[:-1]
-    return name
-
-
-def _is_valid_name(name: str) -> bool:
-    if not name or name in NARRATIVE_WORDS:
-        return False
-    if not (2 <= len(name) <= 4):
-        return False
-    if not all("\u4e00" <= ch <= "\u9fa5" for ch in name):
-        return False
-    if any(ch in STOP_CHARS for ch in name):
-        return False
-    return True
+        name = raw.strip()
+        while name and name[0] in self._stop_chars:
+            name = name[1:]
+        while name and name[-1] in self._stop_chars:
+            name = name[:-1]
+        return name

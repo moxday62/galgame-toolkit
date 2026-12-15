@@ -7,7 +7,7 @@ from typing import Any
 
 from ..core.story import StoryNode, StoryScript
 from .art_request import CharacterArtRequest, NodeArtRequest, SceneArtRequest
-from .brief import CharacterBrief, SceneBrief
+from .brief import CharacterBrief, PlotPoint, SceneBrief
 from .outline import StoryOutline
 from .quiz import QuizOption, QuizQuestion
 
@@ -65,56 +65,63 @@ class NovelAdapter:
     - 路线选项写入角色路线标签；
     - 结尾生成总结节点，并保留来源段落标记；
     - 同时输出素材需求卡，后续给美术或 AI 生图使用。
+
+    文案模板集中在类常量，需要本地化或改写文案时覆盖对应常量即可，不必改动节点逻辑。
     """
+
+    NARRATOR_SPEAKER = "旁白"
+    SYSTEM_SPEAKER = "系统"
+    FALLBACK_LINE = "故事开始。"
+    ENDING_TEMPLATE = "《{title}》序幕改编完成。后续可以继续扩充路线、CG 和分支。"
+    CHOICE_LISTEN = "继续倾听{name}的解释"
+    CHOICE_NOTICE = "留意{name}给出的线索"
+    CHOICE_OBSERVE = "先观察周围的线索"
 
     def adapt(self, outline: StoryOutline) -> AdaptResult:
         nodes: list[StoryNode] = []
         scenes_by_id = {scene.scene_id: scene for scene in outline.scenes}
+        characters = outline.characters
+        char_by_name = {brief.name: brief for brief in characters}
 
         if not outline.plot_points:
             nodes.append(
                 StoryNode(
                     id="start",
-                    speaker="旁白",
-                    text=outline.title or "故事开始。",
+                    speaker=self.NARRATOR_SPEAKER,
+                    text=outline.title or self.FALLBACK_LINE,
                     next="ending",
                     tags=["adapted"],
                     meta={"source_sections": []},
                 )
             )
+            main_entries: list[tuple[PlotPoint, StoryNode, list[StoryNode]]] = []
         else:
-            first_point = outline.plot_points[0]
-            nodes.append(
-                self._make_narrative_node(
-                    first_point,
-                    outline.characters,
-                    scenes_by_id.get(first_point.scene_id or ""),
-                    next_node=self._next_point_id(outline.plot_points, 0),
-                )
-            )
+            main_entries = []
+            for point in outline.plot_points:
+                scene = scenes_by_id.get(point.scene_id or "")
+                main_node = self._make_narrative_node(point, characters, scene, char_by_name)
+                dlg_nodes = self._make_dialogue_nodes(point, characters, scene, char_by_name)
+                nodes.append(main_node)
+                nodes.extend(dlg_nodes)
+                main_entries.append((point, main_node, dlg_nodes))
 
-            for index, point in enumerate(outline.plot_points[1:], start=1):
-                previous_point = outline.plot_points[index - 1]
-                nodes.append(
-                    self._make_narrative_node(
-                        point,
-                        outline.characters,
-                        scenes_by_id.get(point.scene_id or ""),
-                        next_node=self._next_point_id(outline.plot_points, index),
-                    )
-                )
-                previous_node = nodes[-2]
-                previous_node.choices = self._build_choices(
-                    previous_point,
-                    outline.characters,
-                    point.point_id,
-                )
-                previous_node.next = None
+            # 顺序链路：主干 → 本段对白段 → 下一段主干；选项挂主干，指向下一段主干。
+            for index, (point, main_node, dlg_nodes) in enumerate(main_entries):
+                next_main = main_entries[index + 1][1].id if index + 1 < len(main_entries) else "ending"
+                if dlg_nodes:
+                    main_node.next = dlg_nodes[0].id
+                    for dlg_index, dlg_node in enumerate(dlg_nodes):
+                        dlg_node.next = (
+                            dlg_nodes[dlg_index + 1].id if dlg_index + 1 < len(dlg_nodes) else next_main
+                        )
+                else:
+                    main_node.next = next_main
+                main_node.choices = self._build_choices(point, characters, next_main)
 
         ending_node = StoryNode(
             id="ending",
-            speaker="系统",
-            text=f"《{outline.title}》序幕改编完成。后续可以继续扩充路线、CG 和分支。",
+            speaker=self.SYSTEM_SPEAKER,
+            text=self.ENDING_TEMPLATE.format(title=outline.title),
             ending="novel_prologue_clear",
             tags=["adapted", "ending"],
             meta={"source_document": outline.source_document},
@@ -134,25 +141,18 @@ class NovelAdapter:
         )
 
     @staticmethod
-    def _next_point_id(points: list[object], index: int) -> str | None:
-        if index + 1 < len(points):
-            return points[index + 1].point_id
-        return "ending"
-
-    @staticmethod
     def _make_narrative_node(
         point: Any,
         characters: list[CharacterBrief],
         scene: SceneBrief | None,
-        next_node: str | None,
+        char_by_name: dict[str, CharacterBrief],
     ) -> StoryNode:
         dialogues = list(getattr(point, "dialogues", None) or [])
         attributed = [dialogue for dialogue in dialogues if dialogue.get("speaker")]
         unresolved = [dialogue["text"] for dialogue in dialogues if not dialogue.get("speaker")]
 
-        speaker = "旁白"
+        speaker = NovelAdapter.NARRATOR_SPEAKER
         character: dict[str, Any] | None = None
-        char_by_name = {brief.name: brief for brief in characters}
         primary_brief = characters[0] if characters else None
         if attributed:
             primary_name = attributed[0]["speaker"]
@@ -176,8 +176,9 @@ class NovelAdapter:
             text=point.summary,
             background=scene.scene_id if scene else None,
             character=character,
-            next=next_node,
+            next=None,
             tags=tags,
+            lines=list(getattr(point, "lines", None) or []),
             meta={
                 "source_section": point.section_id,
                 "source_title": point.title,
@@ -185,6 +186,60 @@ class NovelAdapter:
                 "dialogues": dialogues,
             },
         )
+
+    @staticmethod
+    def _make_dialogue_nodes(
+        point: Any,
+        characters: list[CharacterBrief],
+        scene: SceneBrief | None,
+        char_by_name: dict[str, CharacterBrief],
+    ) -> list[StoryNode]:
+        """把本段台词按顺序落成独立对白节点，台词原文直接进节点文本喂引擎。"""
+
+        dialogue_nodes: list[StoryNode] = []
+        dialogues = list(getattr(point, "dialogues", None) or [])
+        script_lines = list(getattr(point, "lines", None) or [])
+        for index, dialogue in enumerate(dialogues):
+            speaker = dialogue.get("speaker", "")
+            brief = char_by_name.get(speaker) if speaker else None
+            character: dict[str, Any] | None = None
+            if brief:
+                character = {
+                    "character_id": brief.character_id,
+                    "position": "center",
+                    "expression": "neutral",
+                    "outfit": "default",
+                }
+
+            unresolved = not speaker
+            tags = list(point.tags) + ["adapted", "dialogue"]
+            if unresolved:
+                tags.append("speaker_unresolved")
+
+            matched_lines = [
+                line for line in script_lines
+                if line.get("line_type") == "dialogue" and line.get("text") == dialogue["text"]
+            ]
+
+            dialogue_nodes.append(
+                StoryNode(
+                    id=f"{point.point_id}_dlg_{index + 1:02d}",
+                    speaker=speaker,
+                    text=dialogue["text"],
+                    background=scene.scene_id if scene else None,
+                    character=character,
+                    next=None,
+                    tags=tags,
+                    lines=matched_lines,
+                    meta={
+                        "source_section": point.section_id,
+                        "source_title": point.title,
+                        "dialogue": True,
+                        "speaker_unresolved": unresolved,
+                    },
+                )
+            )
+        return dialogue_nodes
 
     @staticmethod
     def _build_choices(
@@ -199,7 +254,7 @@ class NovelAdapter:
         if primary:
             choices.append(
                 {
-                    "text": f"继续倾听{primary.name}的解释",
+                    "text": NovelAdapter.CHOICE_LISTEN.format(name=primary.name),
                     "next": next_node,
                     "effects": {
                         "route_point": 1,
@@ -210,7 +265,7 @@ class NovelAdapter:
         else:
             choices.append(
                 {
-                    "text": "先观察周围的线索",
+                    "text": NovelAdapter.CHOICE_OBSERVE,
                     "next": next_node,
                     "effects": {"route_point": 1},
                 }
@@ -218,7 +273,7 @@ class NovelAdapter:
         if secondary:
             choices.append(
                 {
-                    "text": f"留意{secondary.name}给出的线索",
+                    "text": NovelAdapter.CHOICE_NOTICE.format(name=secondary.name),
                     "next": next_node,
                     "effects": {
                         "route_point": 1,

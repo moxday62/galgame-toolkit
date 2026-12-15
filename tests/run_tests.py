@@ -1031,6 +1031,273 @@ def test_cli_novel_import_command_writes_script() -> None:
         assert_true((out_dir / "adapted.json").exists(), "目录输出应生成 adapted.json")
 
 
+def test_annotator_rule_injection_matches_default() -> None:
+    from galgame_toolkit.story_builder import RuleAnnotator, OutlineBuilder
+
+    novel_text = """
+第一章 归乡
+四叔听见脚步声，高声说：“你又来了。”
+“我这回是来告别的。”
+"""
+    default_doc = NovelParser().parse_text(novel_text, "归乡")
+    default_outline = OutlineBuilder().build(default_doc)
+
+    injected_doc = NovelParser().parse_text(novel_text, "归乡")
+    injected_outline = OutlineBuilder(RuleAnnotator()).build(injected_doc)
+
+    default_names = [character.name for character in default_outline.characters]
+    injected_names = [character.name for character in injected_outline.characters]
+    assert_true(
+        default_names == injected_names,
+        f"显式规则标注器结果应与默认一致: {default_names} vs {injected_names}",
+    )
+    assert_true(len(default_outline.scenes) == len(injected_outline.scenes), "场景数应一致")
+    default_speakers = [dialogue.speaker for dialogue in default_doc.sections[0].dialogues]
+    injected_speakers = [dialogue.speaker for dialogue in injected_doc.sections[0].dialogues]
+    assert_true(default_speakers == injected_speakers, "台词归属口径应一致")
+
+
+def test_annotator_factory_and_llm_placeholder() -> None:
+    from galgame_toolkit.story_builder import (
+        HybridAnnotator,
+        LlmAnnotator,
+        RuleAnnotator,
+        create_annotator,
+    )
+
+    rule = create_annotator("rule")
+    assert_true(isinstance(rule, RuleAnnotator), "工厂 rule 应返回规则标注器")
+    llm = create_annotator("llm")
+    assert_true(isinstance(llm, LlmAnnotator), "工厂 llm 应返回 LLM 占位标注器")
+    hybrid = create_annotator("hybrid")
+    assert_true(isinstance(hybrid, HybridAnnotator), "工厂 hybrid 应返回混合标注器")
+
+    doc = NovelParser().parse_text("第一章 开端\n四叔说：“请坐。”\n", "占位")
+    try:
+        llm.annotate(doc.sections)
+        assert_true(False, "LLM 占位标注器应抛 NotImplementedError")
+    except NotImplementedError:
+        pass
+
+    try:
+        create_annotator("unknown")
+        assert_true(False, "未知标注器类型应抛 ValueError")
+    except ValueError:
+        pass
+
+
+def test_hybrid_annotator_falls_back_to_rule_without_model() -> None:
+    from galgame_toolkit.story_builder import (
+        HybridAnnotator,
+        NovelParser,
+        OutlineBuilder,
+        RuleAnnotator,
+    )
+
+    text = "第一章 归乡\n四叔听见脚步声，高声说：“你又来了。”\n“我这回是来告别的。”\n"
+    rule_doc = NovelParser().parse_text(text, "归乡")
+    rule_outline = OutlineBuilder(RuleAnnotator()).build(rule_doc)
+
+    hybrid_doc = NovelParser().parse_text(text, "归乡")
+    hybrid = HybridAnnotator()  # 未注入模型，退化为纯规则兜底
+    hybrid_outline = OutlineBuilder(hybrid).build(hybrid_doc)
+
+    rule_names = [character.name for character in rule_outline.characters]
+    hybrid_names = [character.name for character in hybrid_outline.characters]
+    assert_true(rule_names == hybrid_names, "无模型时混合标注器应退化为规则结果")
+    rule_speakers = [dialogue.speaker for dialogue in rule_doc.sections[0].dialogues]
+    hybrid_speakers = [dialogue.speaker for dialogue in hybrid_doc.sections[0].dialogues]
+    assert_true(rule_speakers == hybrid_speakers, "退化兜底台词归属口径应一致")
+
+
+def test_hybrid_merge_prefers_model_and_fills_rule() -> None:
+    from galgame_toolkit.story_builder import (
+        CharacterBrief,
+        HybridAnnotator,
+        SceneBrief,
+    )
+
+    rule_chars = [CharacterBrief(character_id="a", name="四叔")]
+    model_chars = [CharacterBrief(character_id="b", name="沈青")]
+    merged = HybridAnnotator._merge_characters(rule_chars, model_chars)
+    names = [character.name for character in merged]
+    assert_true("沈青" in names and "四叔" in names, "合并应模型优先并补充规则角色")
+
+    rule_scenes = [SceneBrief(scene_id="s1", name="旧书店")]
+    model_scenes = [SceneBrief(scene_id="s2", name="钟楼")]
+    merged_scenes = HybridAnnotator._merge_scenes(rule_scenes, model_scenes)
+    scene_names = [scene.name for scene in merged_scenes]
+    assert_true("钟楼" in scene_names and "旧书店" in scene_names, "场景合并应模型优先并补充规则场景")
+
+
+def test_model_name_validation_filters_dirty_names() -> None:
+    from galgame_toolkit.story_builder import is_valid_model_name
+
+    assert_true(is_valid_model_name("沈青"), "合法汉字人名应通过")
+    assert_true(is_valid_model_name("John"), "合法西文人名应通过")
+    assert_true(not is_valid_model_name("大家"), "叙事群体词不应通过")
+    assert_true(not is_valid_model_name("之后"), "含停用状语字不应通过")
+    assert_true(not is_valid_model_name("按你"), "含停用代词字不应通过")
+
+
+def test_scriptline_roundtrip_and_type_validation() -> None:
+    from galgame_toolkit.story_builder import (
+        EXAMPLE_SCRIPT_LINE,
+        LINE_EMOTION,
+        ScriptLine,
+        is_valid_line_type,
+    )
+
+    line = ScriptLine.from_dict(EXAMPLE_SCRIPT_LINE)
+    restored = ScriptLine.from_dict(line.to_dict())
+    assert_true(restored.line_id == EXAMPLE_SCRIPT_LINE["line_id"], "序列化往返应保留行 id")
+    assert_true(restored.target.get("expression") == "smile", "往返应保留建模指令")
+    assert_true(is_valid_line_type(LINE_EMOTION), "合法行类型应通过")
+    assert_true(not is_valid_line_type("bogus"), "非法行类型应拒绝")
+
+
+def test_scriptline_fallback_classifies_lines() -> None:
+    from galgame_toolkit.story_builder import (
+        LINE_DIALOGUE,
+        LINE_EMOTION,
+        LINE_INNER_OS,
+        LINE_NARRATION,
+        NovelParser,
+        build_script_lines,
+    )
+
+    doc = NovelParser().parse_text(
+        "第一章 归乡\n四叔高声说：“你又来了。”\n（微微一笑）\n（暗想：不能让他看出来。）\n",
+        "归乡",
+    )
+    lines = build_script_lines(doc.sections)
+    types = [line.line_type for line in lines]
+    assert_true(LINE_DIALOGUE in types, "应生成台词行")
+    assert_true(LINE_NARRATION in types, "应生成旁白行")
+    assert_true(LINE_EMOTION in types, "神态括号应粗标为表情行")
+    assert_true(LINE_INNER_OS in types, "内心 OS 括号应粗标为 OS 行")
+
+
+def test_node_carries_structured_script_lines() -> None:
+    from galgame_toolkit.story_builder import NovelAdapter, NovelParser, OutlineBuilder
+
+    doc = NovelParser().parse_text("第一章 归乡\n四叔高声说：“你又来了。”\n（微微一笑）\n", "归乡")
+    outline = OutlineBuilder().build(doc)
+    result = NovelAdapter().adapt(outline)
+    main = result.script.nodes[outline.plot_points[0].point_id]
+    assert_true(len(main.lines) >= 2, "主干节点应携带结构化剧本行")
+    dlg = next(node for node in result.script.nodes.values() if "dlg" in node.id)
+    assert_true(
+        len(dlg.lines) == 1 and dlg.lines[0]["line_type"] == "dialogue",
+        "对白节点应匹配对应台词行",
+    )
+
+
+def test_draft_serializes_and_roundtrips() -> None:
+    from galgame_toolkit.story_builder.draft import ScriptDraft
+    from galgame_toolkit.toolbox.analysis import build_script_draft, parse_novel_text
+
+    doc = parse_novel_text("第一章 归乡\n四叔说：“你又来了。”\n（微微一笑）\n", "归乡")
+    draft = build_script_draft(doc)
+    assert_true(draft.validate() == [], "格式化剧本结构应通过校验")
+    restored = ScriptDraft.from_dict(draft.to_dict())
+    assert_true(len(restored.all_lines()) == len(draft.all_lines()), "序列化往返行数应一致")
+    assert_true(restored.line_order_map() == draft.line_order_map(), "往返应保留行序")
+
+
+def test_draft_groups_chapters_in_order() -> None:
+    from galgame_toolkit.toolbox.analysis import build_script_draft, parse_novel_text
+
+    text = "第一章 来客\n甲说：“一。”\n\n第二章 送别\n乙说：“二。”\n"
+    draft = build_script_draft(parse_novel_text(text, "两章"))
+    assert_true(len(draft.chapters) == 2, "应按章节分成两章")
+    order = draft.line_order_map()
+    positions = list(order.values())
+    assert_true(positions == sorted(positions), "全局行序应单调递增")
+
+
+def test_rule_reviewer_flags_unresolved_and_empty() -> None:
+    from galgame_toolkit.toolbox.analysis import build_script_draft, parse_novel_text, review_script_draft
+
+    doc = parse_novel_text("第一章 来客\n“没人认领这句。”\n", "审查")
+    draft = build_script_draft(doc)
+    review = review_script_draft(draft)
+    pending = review.pending_line_ids()
+    assert_true(len(pending) >= 1, "未归属台词应标记待复核")
+    line = next(line for line in draft.all_lines() if line.line_id in pending)
+    record = review.get(line.line_id)
+    assert_true("speaker_match" in record.criteria, "未归属应命中归属原则")
+
+
+def test_review_pass_applies_change_and_drops_lines() -> None:
+    from galgame_toolkit.story_builder.review import (
+        REVIEW_CHANGED,
+        REVIEW_CONFIRMED,
+        REVIEW_REJECTED,
+        ReviewPass,
+    )
+    from galgame_toolkit.toolbox.analysis import build_script_draft, parse_novel_text
+
+    doc = parse_novel_text("第一章 来客\n甲说：“留这句。”\n乙说：“改这句。”\n丙说：“剔这句。”\n", "审查")
+    draft = build_script_draft(doc)
+    dialogue = [line for line in draft.all_lines() if line.line_type == "dialogue"]
+    review = ReviewPass(draft_title=draft.title)
+    review.review_line(dialogue[0].line_id, status=REVIEW_CONFIRMED)
+    review.review_line(
+        dialogue[1].line_id,
+        status=REVIEW_CHANGED,
+        suggested={"speaker": "甲", "line_type": "dialogue"},
+    )
+    review.review_line(dialogue[2].line_id, status=REVIEW_REJECTED)
+    applied, dropped = review.apply_to_draft(draft, confirmed_only=True)
+    assert_true(dialogue[2].line_id in dropped, "rejected 行应被剔除")
+    kept = applied.get_line(dialogue[1].line_id)
+    assert_true(kept is not None and kept.speaker == "甲", "changed 建议应回写归属")
+    assert_true(len(applied.all_lines()) < len(draft.all_lines()), "未确认 / 剔除行不应保留")
+
+
+def test_generate_from_draft_emits_dialogue_nodes() -> None:
+    from galgame_toolkit.toolbox.analysis import (
+        build_script_draft,
+        generate_from_draft,
+        parse_novel_text,
+        review_script_draft,
+    )
+
+    doc = parse_novel_text("第一章 归乡\n四叔说：“你又来了。”\n", "归乡")
+    draft = build_script_draft(doc)
+    review = review_script_draft(draft)
+    result = generate_from_draft(draft, review, confirmed_only=False)
+    dialogue_nodes = [node for node in result.script.nodes.values() if "dlg" in node.id]
+    assert_true(len(dialogue_nodes) == 1, "应生成独立对白节点")
+    main = next(node for node in result.script.nodes.values() if "dlg" not in node.id and node.id != "ending")
+    assert_true(len(main.lines) >= 1, "主干节点应携带结构化行")
+
+
+def test_draft_validate_reports_bad_line_type() -> None:
+    from galgame_toolkit.story_builder.draft import DraftChapter, ScriptDraft
+    from galgame_toolkit.story_builder.scriptline import ScriptLine
+
+    line = ScriptLine(line_id="x__000", line_type="bogus", text="坏类型")
+    draft = ScriptDraft(title="坏例", chapters=[DraftChapter(chapter_id="x", title="坏例", lines=[line])])
+    problems = draft.validate()
+    assert_true(any("行类型" in problem for problem in problems), "非法行类型应被校验捕获")
+
+
+def test_annotator_kind_string_passes_through_facade() -> None:
+    from galgame_toolkit.toolbox.analysis import adapt_novel_to_script
+
+    novel_text = """
+第一章 来客
+四叔说：“请进。”
+"""
+    response = adapt_novel_to_script(text=novel_text, title="标注器类型名", annotator="rule")
+    report = response["report"]
+    assert_true(report["dialogue_lines"] == 1, "类型名透传应正常解析台词")
+    assert_true(report["attributed_lines"] == 1, "规则标注器应归属台词")
+
+
+
 def test_render_loop_collects_scene_without_window() -> None:
     engine = GalGameEngine(build_script())
     engine.jump("end")
@@ -4759,6 +5026,21 @@ def main() -> None:
         test_novel_attributed_speaker_enters_character_list,
         test_novel_import_report_has_stats,
         test_cli_novel_import_command_writes_script,
+        test_annotator_rule_injection_matches_default,
+        test_annotator_factory_and_llm_placeholder,
+        test_annotator_kind_string_passes_through_facade,
+        test_hybrid_annotator_falls_back_to_rule_without_model,
+        test_hybrid_merge_prefers_model_and_fills_rule,
+        test_model_name_validation_filters_dirty_names,
+        test_scriptline_roundtrip_and_type_validation,
+        test_scriptline_fallback_classifies_lines,
+        test_node_carries_structured_script_lines,
+        test_draft_serializes_and_roundtrips,
+        test_draft_groups_chapters_in_order,
+        test_rule_reviewer_flags_unresolved_and_empty,
+        test_review_pass_applies_change_and_drops_lines,
+        test_generate_from_draft_emits_dialogue_nodes,
+        test_draft_validate_reports_bad_line_type,
         test_render_loop_collects_scene_without_window,
         test_dialogue_box_scene_maps_settings_assets,
         test_text_layout_wraps_by_chars_and_computes_height,

@@ -35,8 +35,11 @@ from ..script_tools.resource_report import ScriptResourceCollector, ScriptResour
 from ..script_tools.validator import ScriptValidator, ValidationReport
 from ..script_tools.variable_report import VariableReport, VariableUsageAnalyzer
 from ..story_builder.adapter import AdaptResult, NovelAdapter
+from ..story_builder.annotator import TextAnnotator, create_annotator
 from ..story_builder.builder import OutlineBuilder
+from ..story_builder.draft import ScriptDraft
 from ..story_builder.exporter import StoryExporter
+from ..story_builder.review import ReviewPass, RuleReviewer, ScriptReviewer, create_reviewer
 from ..story_builder.source import NovelParser, SourceDocument
 from ..visual.checks import (
     PALETTE_COLORS_MAX,
@@ -162,10 +165,24 @@ def parse_novel_file(path: str | Path) -> SourceDocument:
     return NovelParser().parse_file(path)
 
 
-def adapt_novel(document: SourceDocument) -> AdaptResult:
-    """把小说资料转换成可运行剧情脚本和素材需求。"""
+def _resolve_annotator(annotator: TextAnnotator | str | None) -> TextAnnotator | None:
+    """规整标注器入参：None 走 builder 默认规则；字符串按类型名创建；实例直接透传。"""
 
-    outline = OutlineBuilder().build(document)
+    if annotator is None:
+        return None
+    if isinstance(annotator, str):
+        return create_annotator(annotator)
+    return annotator
+
+
+def adapt_novel(document: SourceDocument, annotator: TextAnnotator | str | None = None) -> AdaptResult:
+    """把小说资料转换成可运行剧情脚本和素材需求。
+
+    ``annotator`` 可传规则/模型/混合标注器实例，或类型名 ``"rule"`` / ``"llm"``；
+    缺省使用离线规则标注器。
+    """
+
+    outline = OutlineBuilder(_resolve_annotator(annotator)).build(document)
     return NovelAdapter().adapt(outline)
 
 
@@ -173,6 +190,61 @@ def export_adapted_script(result: AdaptResult, path: str | Path) -> Path:
     """导出改编结果为 JSON。"""
 
     return StoryExporter().export(result, path)
+
+
+def _resolve_reviewer(reviewer: ScriptReviewer | str | None) -> ScriptReviewer:
+    """规整审查器入参：None 走规则自检；字符串按类型名创建；实例直接透传。"""
+
+    if reviewer is None:
+        return RuleReviewer()
+    if isinstance(reviewer, str):
+        return create_reviewer(reviewer)
+    return reviewer
+
+
+def build_script_draft(
+    document: SourceDocument,
+    annotator: TextAnnotator | str | None = None,
+) -> ScriptDraft:
+    """解析 → 大纲 → 批量格式化剧本。
+
+    结构化行按章节与先后顺序排好，可序列化为 JSON 供模型 / 人工逐条审查；
+    ``annotator`` 透传给大纲构建，缺省离线规则标注器。
+    """
+
+    outline = OutlineBuilder(_resolve_annotator(annotator)).build(document)
+    return ScriptDraft.from_outline(outline)
+
+
+def review_script_draft(
+    draft: ScriptDraft,
+    reviewer: ScriptReviewer | str | None = None,
+) -> ReviewPass:
+    """对格式化剧本做一轮审查，返回逐行记录（状态 / 意见 / 改判建议）。
+
+    审查围绕剧本情景表达：台词归属、旁白边界、动作神态 OS 拆分、小说手法适配
+    剧本表达。审查器可替换：规则自检离线兜底，模型适配器由外部自写接入。
+    """
+
+    return _resolve_reviewer(reviewer).review(draft)
+
+
+def generate_from_draft(
+    draft: ScriptDraft,
+    review_pass: ReviewPass | None = None,
+    confirmed_only: bool = True,
+) -> AdaptResult:
+    """审查确认后一键生成章节与游戏对话框节点。
+
+    传入 ``review_pass`` 时先按审查结论回写剧本：剔除 ``rejected`` 行，
+    ``confirmed_only`` 为真时剔除未确认 / 待复核行，``changed`` 行应用改判建议；
+    随后还原大纲并走既有投递链路生成主干 / 对白节点。
+    """
+
+    if review_pass is not None:
+        draft, _dropped = review_pass.apply_to_draft(draft, confirmed_only=confirmed_only)
+    outline = draft.to_outline()
+    return NovelAdapter().adapt(outline)
 
 
 def pixelize_asset(
@@ -296,10 +368,12 @@ def adapt_novel_to_script(
     file_path: str | Path | None = None,
     title: str = "未命名小说",
     output_path: str | Path | None = None,
+    annotator: TextAnnotator | str | None = None,
 ) -> dict[str, Any]:
     """一条龙把小说改编成脚本：解析 → 大纲/改编 → 可选导出 JSON。
 
     ``text`` 与 ``file_path`` 二选一；传 ``output_path`` 时把改编脚本落盘。
+    ``annotator`` 透传给大纲构建，缺省离线规则标注器；可传自写适配器实例或类型名。
     返回 ``document``、``result``（AdaptResult）、质量 ``report`` 与可选 ``export_path``。
     """
 
@@ -310,7 +384,7 @@ def adapt_novel_to_script(
     else:
         raise ValueError("adapt_novel_to_script 需要传入 text 或 file_path")
 
-    result = adapt_novel(document)
+    result = adapt_novel(document, annotator=annotator)
     response: dict[str, Any] = {
         "document": document,
         "result": result,

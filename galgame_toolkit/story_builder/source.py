@@ -9,13 +9,16 @@ import re
 from ..common.errors import NovelParseError
 
 
-# 章节标题变体：第X章/回/节/卷/篇、序章/楔子/引子/尾声/番外、卷一、数字编号、markdown 标题
+# 章节标题变体：中文「第X章/回/节/卷/篇」、序章/楔子/引子/尾声/番外、卷一、
+# 通用英文 Chapter/Episode/Part/Section/Book、数字编号、markdown 标题。
+# 语种专属标题词可在构造 NovelParser 时传入自定义 ``chapter_pattern`` 覆盖。
 CHAPTER_PATTERN = re.compile(
     r"^\s*(?:#{1,6}\s*)?"
     r"(?:"
     r"第[一二三四五六七八九十百千0-9]+[章回节卷篇]"
     r"|序章|序言|前言|楔子|引子|尾声|终章|番外(?:篇|章)?"
     r"|卷[一二三四五六七八九十0-9]+"
+    r"|(?:Chapter|Episode|Part|Section|Book)\s*[0-9]+"
     r"|[0-9]+[\.、）)]"
     r")"
 )
@@ -73,7 +76,11 @@ class NovelParser:
     """规则化小说解析器。
 
     当前不调用 LLM，只按标题行、空行和引号切分段落与台词；后续可替换为 LLM 解析器。
+    章节识别正则可通过 ``chapter_pattern`` 注入，适配其他语种标题格式。
     """
+
+    def __init__(self, chapter_pattern: re.Pattern | None = None) -> None:
+        self._chapter_pattern = chapter_pattern or CHAPTER_PATTERN
 
     def parse_text(self, text: str, title: str = "未命名小说") -> SourceDocument:
         if not text or not text.strip():
@@ -87,7 +94,7 @@ class NovelParser:
         has_chapter = False
 
         for line in lines:
-            if CHAPTER_PATTERN.match(line):
+            if self._chapter_pattern.match(line):
                 has_chapter = True
                 if current_lines:
                     sections.append(self._make_section(section_index, current_title, current_lines))

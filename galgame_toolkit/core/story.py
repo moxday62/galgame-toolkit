@@ -10,7 +10,7 @@ from .expression import evaluate_condition, render_text
 from .state import GameState
 
 
-NODE_LIST_FIELDS = {"choices", "characters", "conditions", "tags"}
+NODE_LIST_FIELDS = {"choices", "characters", "conditions", "tags", "lines"}
 NODE_DICT_FIELDS = {"effects", "effects_before", "effects_after", "cg_state", "character", "meta"}
 
 
@@ -42,6 +42,7 @@ class StoryNode:
     effects_after: dict[str, Any] = field(default_factory=dict)
     tags: list[str] = field(default_factory=list)
     meta: dict[str, Any] = field(default_factory=dict)
+    lines: list[dict[str, Any]] = field(default_factory=list)
 
 
 class StoryScript:

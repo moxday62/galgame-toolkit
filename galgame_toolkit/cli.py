@@ -204,6 +204,12 @@ def build_parser() -> argparse.ArgumentParser:
     novel_parser.add_argument("file", help="小说文本路径（UTF-8 或 GB18030）")
     novel_parser.add_argument("--out", required=True, help="输出脚本 JSON 路径；传目录则在其下写 adapted.json")
     novel_parser.add_argument("--title", default=None, help="小说标题，缺省取文件名")
+    novel_parser.add_argument(
+        "--annotator",
+        default="rule",
+        choices=["rule", "llm", "hybrid"],
+        help="台词归属/角色标注器：rule 离线规则（默认）；llm 占位待外部实现；hybrid 规则兜底+模型补位",
+    )
 
     return parser
 
@@ -447,6 +453,7 @@ def run(argv: Sequence[str] | None = None) -> int:
             file_path=args.file,
             title=args.title or "未命名小说",
             output_path=out_path,
+            annotator=args.annotator,
         )
         print(
             json.dumps(
