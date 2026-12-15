@@ -24,6 +24,107 @@ from typing import Any
 # 形如 StoryScript / ResourceBundle / Path 的类型型端口（首字母大写、无下划线）。
 _TYPE_PORT_RE = re.compile(r"^[A-Z][A-Za-z0-9]*$")
 
+# 普通参数端口的中文说明：按端口名匹配，条目可在 PortSpec 里显式覆盖。
+_PARAM_DESCRIPTIONS: dict[str, str] = {
+    "story_json_path": "剧情脚本 JSON 文件路径",
+    "manifest_json_path": "资源包 Manifest JSON 文件路径",
+    "rig_json_path": "角色绑定工程 JSON 文件路径",
+    "novel_text_path": "小说文本文件路径（UTF-8 或 GB18030）",
+    "resources_path": "资源包 Manifest 路径",
+    "export_json_path": "导出脚本 JSON 文件路径",
+    "source_dir": "源素材目录",
+    "output_dir": "产物落盘目录",
+    "image_path": "本地图片路径",
+    "mask_image": "抠图 / Inpaint 蒙版图片路径",
+    "reference_images": "参考图本地路径列表（角色一致性）",
+    "workflow": "ComfyUI API 工作流字典",
+    "text": "小说纯文本",
+    "title": "小说标题",
+    "start_node": "起始剧情节点 ID",
+    "include_unused": "一致性检查是否纳入未使用素材",
+    "annotator": "标注器实例或类型名（rule / llm / hybrid）",
+    "reviewer": "审查器实例或类型名（rule / llm / hybrid）",
+    "review_pass": "审查通过记录（ReviewPass）",
+    "confirmed_only": "是否仅采用已确认 / 已改判的行",
+    "adapter": "适配器实例或类型名",
+    "adapter_key": "适配项 / 后端标识 key",
+    "backend_key": "后端选择标识",
+    "base_url": "本地 / 后端服务地址",
+    "endpoint": "在线服务端点地址",
+    "model_endpoint": "模型服务端点",
+    "engine_endpoint": "引擎服务端点",
+    "engine_kind": "引擎类型标识",
+    "api_key": "在线服务凭证（仅从参数 / 环境变量读，不回显、不进产物）",
+    "model": "在线模型名",
+    "model_name": "后端模型 / 模型名",
+    "checkpoint": "底模 checkpoint 文件名",
+    "prompt": "正向提示词",
+    "negative_prompt": "负向提示词",
+    "width": "出图宽度（像素）",
+    "height": "出图高度（像素）",
+    "steps": "采样步数",
+    "cfg": "提示词相关性权重（CFG）",
+    "sampler": "采样器",
+    "scheduler": "调度器",
+    "seed": "随机种子",
+    "lora": "LoRA 模型名 / 路径",
+    "lora_strength_model": "LoRA 模型强度",
+    "lora_strength_clip": "LoRA 文本编码器强度",
+    "controlnet_name": "ControlNet 模型名",
+    "controlnet_image": "ControlNet 参考图路径",
+    "controlnet_strength": "ControlNet 约束强度",
+    "controlnet_mode": "ControlNet 约束模式",
+    "inpaint_grow_mask": "蒙版膨胀像素数",
+    "upscale_model": "放大模型名",
+    "upscale_scale": "放大倍数",
+    "image_strength": "图生图重绘强度（0~1）",
+    "views": "目标通道视图列表",
+    "frame_spec": "帧规格（角色 / 差分 / 通道）",
+    "extract_config": "部件提取配置",
+    "reference_config": "参考工程绑定配置",
+    "participation": "素材参与方式（立绘 / 差分 / 背景 / CG / 部件）",
+    "allow_online": "是否允许在线后端",
+    "allow_manual": "是否允许人工蒙版途径",
+    "palette_budget": "调色板色数预算",
+}
+
+# 领域对象 / 报告端口的中文说明：type 入参与 result 出参同名共用。
+_OBJECT_DESCRIPTIONS: dict[str, str] = {
+    "StoryScript": "剧情脚本对象（节点 / 选项 / 条件 / 变量 / 资源引用）",
+    "ResourceBundle": "资源包登记对象（角色 / 背景 / CG / UI / 音频）",
+    "ValidationReport": "脚本校验报告",
+    "ScriptAnalysis": "剧情结构分析（结局 / 死节点 / 不可达 / 邻接）",
+    "ScriptOverview": "脚本结构概览",
+    "ConditionReport": "条件规则静态报告",
+    "VariableReport": "变量读写与条件引用报告",
+    "ScriptResourceReport": "脚本资源引用报告",
+    "ResourceConsistencyReport": "脚本与资源包一致性报告",
+    "AssetProbeReport": "本地素材探测报告",
+    "BackendProfile": "后端适配说明",
+    "CharacterRig": "角色绑定工程对象",
+    "Frame": "渲染帧对象",
+    "RenderCG": "剧情 CG 图层对象",
+    "RenderScene": "渲染场景对象",
+    "RenderLoop": "渲染调度循环",
+    "Renderer": "渲染器接口实例",
+    "GalGameEngine": "运行中游戏引擎实例",
+    "CharacterArtSpec": "角色美术规格（参与方式 / 差分 / 姿态等）",
+    "MattingResult": "抠图结果（前景 / 蒙版 / 降级标记）",
+    "GenerateResult": "绘图生成结果（落盘路径 / 成功状态 / 警告）",
+    "SourceDocument": "小说解析后的章节资料文档",
+    "AdaptResult": "改编结果（脚本 / 素材需求 / 角色简报）",
+    "ScriptDraft": "格式化剧本草稿（章节 + 有序结构化行，供审查）",
+    "ReviewPass": "剧本审查记录（逐行状态 / 意见 / 改判建议）",
+    "CheckReport": "离线视觉 QA 报告（孤立像素 / 色数预算）",
+    "Path": "导出文件路径",
+    "dict": "通用字典结果",
+    "dict[str, list[dict]]": "按类别分组的适配项字典",
+    "dict[str, list]": "按类别分组的列表字典",
+    "list[BackendProfile]": "后端适配说明列表",
+    "list[dict]": "通用字典列表",
+    "list[str]": "字符串列表（错误 / 缺失项）",
+}
+
 
 # 工具依赖级别：
 # - ``pure-data``：只吃纯数据结构/本地文件，零引擎、零外部后端进程，可直接拿来用；
@@ -95,7 +196,11 @@ def _parse_port(text: str, default_kind: str) -> PortSpec:
         kind = "type"
     else:
         kind = "param"
-    return PortSpec(name=name, kind=kind, optional=optional)
+    if kind in ("type", "result"):
+        description = _OBJECT_DESCRIPTIONS.get(name) or ""
+    else:
+        description = _PARAM_DESCRIPTIONS.get(name) or ""
+    return PortSpec(name=name, kind=kind, optional=optional, description=description)
 
 
 @dataclass(frozen=True)
@@ -356,12 +461,48 @@ def _tool_entries() -> list[ToolEntry]:
             tool_id="assets.vision_adapters",
             group="assets",
             label="视觉模型/插件适配与下载指引",
-            python_call="list_vision_adapters()",
+            python_call="list_vision_model_adapters()",
             cli_command="vision",
-            inputs=["adapter_key?"],
+            inputs=[],
             outputs=["list[dict]"],
             shared_pipeline="asset-pipeline",
             description="区分原生视觉模型、ComfyUI 插件、本地 ONNX 模型、远程 API 和人工蒙版途径；记录安装目录、下载来源和风险边界。",
+        ),
+
+        ToolEntry(
+            tool_id="assets.vision_model_adapter",
+            group="assets",
+            label="查询单个视觉模型适配",
+            python_call="get_vision_model_adapter(adapter_key)",
+            cli_command=None,
+            inputs=["adapter_key"],
+            outputs=["dict"],
+            shared_pipeline="asset-pipeline",
+            description="按 key 取单个视觉模型 / 插件适配项的安装目录、下载来源与风险边界。",
+        ),
+
+        ToolEntry(
+            tool_id="assets.vision_model_summary",
+            group="assets",
+            label="视觉适配项分类汇总",
+            python_call="vision_model_adapter_summary()",
+            cli_command=None,
+            inputs=[],
+            outputs=["dict[str, list[dict]]"],
+            shared_pipeline="asset-pipeline",
+            description="按来源类别汇总视觉模型 / 插件适配项，供编排模型选择。",
+        ),
+
+        ToolEntry(
+            tool_id="assets.assess_image_quality",
+            group="assets",
+            label="离线视觉 QA",
+            python_call="assess_image_quality(image_path, palette_budget=PALETTE_COLORS_MAX)",
+            cli_command="visual-check",
+            inputs=["image_path", "palette_budget?"],
+            outputs=["CheckReport"],
+            shared_pipeline="asset-pipeline",
+            description="纯本地度量孤立像素占比与调色板色数预算；素材缺失时返回未通过报告，不抛异常。",
         ),
         ToolEntry(
             tool_id="assets.comfy_probe",
@@ -607,6 +748,45 @@ def _tool_entries() -> list[ToolEntry]:
             shared_pipeline="adapter-pipeline",
             description="现成配套组合：解析小说、生成大纲与改编脚本，可选导出 JSON；文本与文件二选一。",
             tags=("pipeline", "adapt"),
+        ),
+
+        ToolEntry(
+            tool_id="adapter.script_draft",
+            group="adapter",
+            label="生成可审查格式化剧本",
+            python_call="build_script_draft(document, annotator=None)",
+            cli_command="novel-draft",
+            inputs=["SourceDocument", "annotator?"],
+            outputs=["ScriptDraft"],
+            shared_pipeline="adapter-pipeline",
+            description="解析 → 大纲 → 批量格式化剧本；结构化行按章节与先后顺序排好，可序列化 JSON 供模型 / 人工逐条审查。",
+            tags=("pipeline", "draft"),
+        ),
+
+        ToolEntry(
+            tool_id="adapter.review_draft",
+            group="adapter",
+            label="审查格式化剧本",
+            python_call="review_script_draft(draft, reviewer=None)",
+            cli_command=None,
+            inputs=["ScriptDraft", "reviewer?"],
+            outputs=["ReviewPass"],
+            shared_pipeline="adapter-pipeline",
+            description="围绕剧本情景表达复核台词归属、旁白边界、动作神态 OS 拆分；审查器可替换，缺凭证回退规则自检。",
+            tags=("pipeline", "review"),
+        ),
+
+        ToolEntry(
+            tool_id="adapter.generate_from_draft",
+            group="adapter",
+            label="确认后一键生成章节对话框",
+            python_call="generate_from_draft(draft, review_pass=None, confirmed_only=True)",
+            cli_command="draft-build",
+            inputs=["ScriptDraft", "ReviewPass?", "confirmed_only?"],
+            outputs=["AdaptResult"],
+            shared_pipeline="adapter-pipeline",
+            description="传入审查记录时先按结论回写剧本：剔除 rejected 行，confirmed_only 为真剔除未确认 / 待复核行，changed 行应用改判建议，随后还原大纲并投递主干 / 对白节点。",
+            side_effect=True,
         ),
     ]
 

@@ -5122,6 +5122,45 @@ def test_catalog_wiring_queries() -> None:
     assert_true(any(e.tool_id == "story.validate" for e in successors), "加载之后可接校验")
 
 
+def test_catalog_registers_new_draft_and_vision_tools() -> None:
+    import galgame_toolkit.toolbox as toolbox
+    from galgame_toolkit.toolbox import catalog
+
+    expected = {
+        "assets.vision_model_adapter",
+        "assets.vision_model_summary",
+        "assets.assess_image_quality",
+        "adapter.script_draft",
+        "adapter.review_draft",
+        "adapter.generate_from_draft",
+    }
+    ids = {entry.tool_id for entry in catalog._all_entries()}
+    assert_true(expected <= ids, f"新能力应登记进目录: {expected - ids}")
+
+    vision = catalog.get_tool("assets.vision_adapters")
+    assert_true(vision is not None, "vision 适配条目应存在")
+    assert_true(
+        vision.python_call == "list_vision_model_adapters()",
+        "vision 条目应使用门面可解析的 list_vision_model_adapters",
+    )
+
+    empty = [
+        (entry.tool_id, port.name)
+        for entry in catalog._all_entries()
+        for port in entry.inputs + entry.outputs
+        if not port.description
+    ]
+    assert_true(empty == [], f"端口描述不应为空: {empty}")
+
+    for name in (
+        "build_script_draft",
+        "review_script_draft",
+        "generate_from_draft",
+        "get_vision_model_adapter",
+        "vision_model_adapter_summary",
+    ):
+        assert_true(hasattr(toolbox, name), f"包级应可取纯数据门面 {name}")
+
 def test_preset_pipelines_run_pure_data() -> None:
     from galgame_toolkit.toolbox import analysis
 
@@ -5911,6 +5950,7 @@ def main() -> None:
         test_service_reexports_analysis_pure_tools,
         test_catalog_external_tool_registration,
         test_catalog_wiring_queries,
+        test_catalog_registers_new_draft_and_vision_tools,
         test_preset_pipelines_run_pure_data,
         test_toolkit_settings_roundtrip_and_validate,
         test_generator_backend_reads_settings_fallback,
