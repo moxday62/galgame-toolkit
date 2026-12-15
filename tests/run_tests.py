@@ -1598,6 +1598,88 @@ def test_choice_empty_text_skipped() -> None:
     assert_true(texts == ["有效选项"], "应只保留有效文本选项")
 
 
+def test_brief_extractor_custom_speech_verbs_compile_regex() -> None:
+    from galgame_toolkit.story_builder.brief import BriefExtractor
+
+    # 默认谓语表不含“嘟囔”；自定义传入后应参与归属正则并抽中说话人。
+    extractor = BriefExtractor(speech_verbs=("嘟囔",))
+    doc = NovelParser().parse_text("第一章 开端\n林晚嘟囔：“走吧。”\n", "自定义谓语")
+    characters = extractor.extract_characters(doc.sections)
+    names = {character.name for character in characters}
+    assert_true("林晚" in names, "自定义谓语应贯通归属正则并抽中说话人")
+
+
+def test_builder_section_characters_narrowed_to_present() -> None:
+    text = "第一章 林甲段\n林甲说：“去。”\n第二章 林乙段\n林乙说：“留。”\n"
+    doc = NovelParser().parse_text(text, "角色收窄")
+    outline = OutlineBuilder().build(doc)
+    first, second = outline.plot_points
+    assert_true(first.characters == ["林甲"], "本段角色表应收窄到出场的林甲")
+    assert_true(second.characters == ["林乙"], "本段角色表应收窄到出场的林乙")
+
+
+def test_adapter_applies_line_targets_to_node() -> None:
+    from galgame_toolkit.story_builder import DraftChapter, ScriptDraft
+    from galgame_toolkit.story_builder.scriptline import ScriptLine
+
+    draft = ScriptDraft(
+        title="目标落地",
+        chapters=[DraftChapter(
+            chapter_id="p1",
+            title="第一章",
+            lines=[
+                ScriptLine(
+                    line_id="e__000", line_type="environment", text="雨巷",
+                    target={"background": "alley_night"},
+                ),
+                ScriptLine(
+                    line_id="p__000", line_type="emotion", speaker="林甲", text="皱眉",
+                    target={"character_id": "lin_jia", "expression": "frown", "pose": "crossed_arms"},
+                ),
+                ScriptLine(line_id="d__000", line_type="dialogue", speaker="林甲", text="走吧。"),
+            ],
+        )],
+    )
+    result = NovelAdapter().adapt(draft.to_outline())
+    main = result.script.nodes["p1"]
+    assert_true(main.background == "alley_night", "environment 行背景应落到节点")
+    assert_true(main.character is not None, "节点应挂角色卡")
+    assert_true(main.character["expression"] == "frown", "emotion 表情应叠加角色卡")
+    assert_true(main.character["pose"] == "crossed_arms", "pose 槽位应透传节点角色卡")
+
+
+def test_adapter_keeps_choice_groups_in_meta() -> None:
+    from galgame_toolkit.story_builder import DraftChapter, ScriptDraft
+    from galgame_toolkit.story_builder.scriptline import ScriptLine
+
+    draft = ScriptDraft(
+        title="多选择组",
+        chapters=[DraftChapter(
+            chapter_id="p1",
+            title="第一章",
+            lines=[
+                ScriptLine(line_id="c__000", line_type="choice", text="留下",
+                           branch={"group": "g1", "option_index": 0}),
+                ScriptLine(line_id="c__001", line_type="choice", text="离开",
+                           branch={"group": "g2", "option_index": 0}),
+            ],
+        )],
+    )
+    result = NovelAdapter().adapt(draft.to_outline())
+    main = result.script.nodes["p1"]
+    groups = main.meta.get("choice_groups", {})
+    assert_true(set(groups) == {"g1", "g2"}, "全部选择组应保留到节点 meta")
+    assert_true([choice["text"] for choice in main.choices] == ["留下"], "运行时只平铺首组")
+
+
+def test_character_state_carries_pose() -> None:
+    from galgame_toolkit.assets.character import CharacterLayer
+
+    layer = CharacterLayer()
+    state = layer.show("luna", pose="crossed_arms")
+    assert_true(state.pose == "crossed_arms", "pose 应落到角色状态槽位")
+
+
 def test_model_choice_registers_group_and_target() -> None:
     from galgame_toolkit.story_builder import ModelAnnotation, ModelChoice
 
@@ -5581,6 +5663,11 @@ def main() -> None:
         test_choice_lines_map_to_node_choices,
         test_choice_lines_fallback_to_route_choices,
         test_choice_empty_text_skipped,
+        test_brief_extractor_custom_speech_verbs_compile_regex,
+        test_builder_section_characters_narrowed_to_present,
+        test_adapter_applies_line_targets_to_node,
+        test_adapter_keeps_choice_groups_in_meta,
+        test_character_state_carries_pose,
         test_scriptline_fallback_classifies_lines,
         test_node_carries_structured_script_lines,
         test_draft_serializes_and_roundtrips,

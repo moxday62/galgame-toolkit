@@ -38,13 +38,14 @@ class OutlineBuilder:
             rule_lines = [line.to_dict() for line in build_script_lines([section])]
             model_lines = model_by_section.get(section.section_id, [])
             script_lines = self._merge_lines(model_lines, rule_lines)
+            section_characters = self._section_characters(section, script_lines, characters)
             plot_points.append(
                 PlotPoint(
                     point_id=f"beat_{index + 1:03d}",
                     title=section.title,
                     summary=summary,
                     section_id=section.section_id,
-                    characters=[character.name for character in characters],
+                    characters=section_characters,
                     dialogues=dialogues,
                     lines=script_lines,
                     scene_id=scenes[index].scene_id if scenes else None,
@@ -61,6 +62,31 @@ class OutlineBuilder:
             source_document=document.source_file,
             notes=["规则化抽取结果，角色姓名、关系和情节重点建议人工复核后再接入 LLM 扩写。"],
         )
+
+    @staticmethod
+    def _section_characters(
+        section: SourceSection,
+        script_lines: list[dict[str, Any]],
+        characters: list[CharacterBrief],
+    ) -> list[str]:
+        """本段出场角色：台词 speaker + 结构化行 speaker 命中角色表者。
+
+        本段无归属说话人（规则未抽中）时保留全量兜底，避免角色表空挂；
+        全量角色卡仍挂在大纲顶层，本段只收窄节点挂载范围。
+        """
+
+        present = {
+            dialogue.speaker.strip()
+            for dialogue in section.dialogues
+            if (dialogue.speaker or "").strip()
+        }
+        for line in script_lines:
+            speaker = str(line.get("speaker", "")).strip()
+            if speaker:
+                present.add(speaker)
+        if not present:
+            return [character.name for character in characters]
+        return [character.name for character in characters if character.name in present]
 
     @staticmethod
     def _merge_lines(

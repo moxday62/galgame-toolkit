@@ -10,6 +10,7 @@ class CharacterState:
     position: str = "center"
     expression: str = "default"
     outfit: str | None = None
+    pose: str | None = None
     transparency: int = 100
     visible: bool = True
     extra: dict[str, Any] = field(default_factory=dict)
@@ -30,6 +31,7 @@ class CharacterLayer:
         position: str = "center",
         expression: str = "default",
         outfit: str | None = None,
+        pose: str | None = None,
         transparency: int = 100,
         **extra: Any,
     ) -> CharacterState:
@@ -38,6 +40,7 @@ class CharacterLayer:
             position=position,
             expression=expression,
             outfit=outfit,
+            pose=pose,
             transparency=max(0, min(100, transparency)),
             extra=extra,
         )

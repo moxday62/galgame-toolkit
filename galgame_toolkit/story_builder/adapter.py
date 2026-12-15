@@ -131,9 +131,12 @@ class NovelAdapter:
                         )
                 else:
                     main_node.next = next_main
-                main_node.choices = self._choices_from_lines(point, next_main) or self._build_choices(
+                model_choices, choice_groups = self._choices_from_lines(point, next_main)
+                main_node.choices = model_choices or self._build_choices(
                     point, characters, next_main
                 )
+                if choice_groups:
+                    main_node.meta["choice_groups"] = choice_groups
 
         ending_node = StoryNode(
             id="ending",
@@ -169,6 +172,9 @@ class NovelAdapter:
         dialogues = list(getattr(point, "dialogues", None) or [])
         attributed = [dialogue for dialogue in dialogues if dialogue.get("speaker")]
         unresolved = [dialogue["text"] for dialogue in dialogues if not dialogue.get("speaker")]
+        line_background, char_target = NovelAdapter._collect_line_targets(
+            getattr(point, "lines", None) or []
+        )
 
         # 主干叙述节点说话人恒为旁白；本段首个归属角色只用于立绘挂载，不改 speaker。
         speaker = NovelAdapter.NARRATOR_SPEAKER
@@ -183,7 +189,9 @@ class NovelAdapter:
                 "position": "center",
                 "expression": "neutral",
                 "outfit": "default",
+                "pose": None,
             }
+            NovelAdapter._overlay_target(character, char_target)
 
         tags = list(point.tags) + ["adapted"]
         if unresolved:
@@ -193,7 +201,7 @@ class NovelAdapter:
             id=point.point_id,
             speaker=speaker,
             text=point.summary,
-            background=scene.scene_id if scene else None,
+            background=line_background or (scene.scene_id if scene else None),
             character=character,
             next=None,
             tags=tags,
@@ -224,19 +232,6 @@ class NovelAdapter:
         for index, dialogue in enumerate(dialogues):
             speaker = dialogue.get("speaker", "")
             brief = char_by_name.get(speaker) if speaker else None
-            character: dict[str, Any] | None = None
-            if brief:
-                character = {
-                    "character_id": brief.character_id,
-                    "position": "center",
-                    "expression": "neutral",
-                    "outfit": "default",
-                }
-
-            unresolved = not speaker
-            tags = list(point.tags) + ["adapted", "dialogue"]
-            if unresolved:
-                tags.append("speaker_unresolved")
 
             # 先按文本精确匹配结构化行；重复/改写台词匹配不上时，按章节内顺序兜底对齐，
             # 避免对白节点结构化行挂不上。
@@ -245,13 +240,30 @@ class NovelAdapter:
             ]
             if not matched_lines and index < len(dialogue_script_lines):
                 matched_lines = [dialogue_script_lines[index]]
+            line_background, char_target = NovelAdapter._collect_line_targets(matched_lines)
+
+            character: dict[str, Any] | None = None
+            if brief:
+                character = {
+                    "character_id": brief.character_id,
+                    "position": "center",
+                    "expression": "neutral",
+                    "outfit": "default",
+                    "pose": None,
+                }
+                NovelAdapter._overlay_target(character, char_target)
+
+            unresolved = not speaker
+            tags = list(point.tags) + ["adapted", "dialogue"]
+            if unresolved:
+                tags.append("speaker_unresolved")
 
             dialogue_nodes.append(
                 StoryNode(
                     id=f"{point.point_id}_dlg_{index + 1:02d}",
                     speaker=speaker,
                     text=dialogue["text"],
-                    background=scene.scene_id if scene else None,
+                    background=line_background or (scene.scene_id if scene else None),
                     character=character,
                     next=None,
                     tags=tags,
@@ -267,18 +279,56 @@ class NovelAdapter:
         return dialogue_nodes
 
     @staticmethod
-    def _choices_from_lines(point: Any, next_node: str) -> list[dict[str, Any]] | None:
+    def _collect_line_targets(
+        lines: list[dict[str, Any]],
+    ) -> tuple[str | None, dict[str, Any]]:
+        """从结构化行提取建模 / 场景指令：environment 行取背景，其余行取角色目标。
+
+        返回 ``(background, char_target)``；``char_target`` 键为
+        ``character_id/position/expression/pose/outfit``，供叠加到节点角色卡。
+        """
+
+        background: str | None = None
+        char_target: dict[str, Any] = {}
+        for line in lines:
+            target = line.get("target")
+            if not isinstance(target, dict):
+                continue
+            if line.get("line_type") == "environment":
+                bg = target.get("background")
+                if bg:
+                    background = str(bg)
+                continue
+            for key in ("character_id", "position", "expression", "pose", "outfit"):
+                value = target.get(key)
+                if value:
+                    char_target[key] = value
+        return background, char_target
+
+    @staticmethod
+    def _overlay_target(character: dict[str, Any], target: dict[str, Any]) -> None:
+        """把结构化行的角色目标叠加到节点角色卡，非空字段覆盖兜底默认值。"""
+
+        for key in ("character_id", "position", "expression", "pose", "outfit"):
+            if target.get(key):
+                character[key] = target[key]
+
+    @staticmethod
+    def _choices_from_lines(
+        point: Any, next_node: str
+    ) -> tuple[list[dict[str, Any]] | None, dict[str, list[dict[str, Any]]]]:
         """把剧本中的 ``choice`` 行映射为节点选项。
 
-        同组选项共用 ``branch.group``，组内按 ``option_index`` 排序；``next`` 缺省
-        回退下一主干节点（保持不分支时仍能收拢到下一段）。空文本选项跳过；本段没有
-        选项行时返回 ``None``，由调用方回退到角色路线兜底选项。
+        返回 ``(choices, choice_groups)``：``choices`` 为首组平铺（运行时当前平级只挂
+        一组）；``choice_groups`` 为全部组的序列化结构，保留到节点 ``meta`` 供后续多组
+        呈现。同组选项共用 ``branch.group``，组内按 ``option_index`` 排序；``next``
+        缺省回退下一主干节点；空文本选项跳过；本段无选项行时 ``choices`` 为 ``None``。
         """
 
         script_lines = list(getattr(point, "lines", None) or [])
         choice_lines = [line for line in script_lines if line.get("line_type") == "choice"]
         if not choice_lines:
-            return None
+            return None, {}
 
         groups: dict[str, list[dict[str, Any]]] = {}
         for line in choice_lines:
@@ -290,25 +340,29 @@ class NovelAdapter:
             groups.setdefault(group, []).append({"line": line, "branch": branch, "text": text})
 
         if not groups:
-            return None
+            return None, {}
 
         # 一个节点挂一个选择组：优先取非空 group 的首组，否则按出现顺序平铺。
         ordered_groups = [group for group in groups if group] or list(groups.keys())
-        chosen = groups[ordered_groups[0]]
-        chosen.sort(key=lambda item: item["branch"].get("option_index", -1))
 
-        choices: list[dict[str, Any]] = []
-        for item in chosen:
-            branch = item["branch"]
-            choices.append(
+        def _serialize(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            ordered = sorted(items, key=lambda item: item["branch"].get("option_index", -1))
+            return [
                 {
                     "text": item["text"],
-                    "next": branch.get("next") or next_node,
-                    "conditions": list(branch.get("conditions") or []),
-                    "effects": dict(branch.get("effects") or {}),
+                    "next": item["branch"].get("next") or next_node,
+                    "conditions": list(item["branch"].get("conditions") or []),
+                    "effects": dict(item["branch"].get("effects") or {}),
                 }
-            )
-        return choices or None
+                for item in ordered
+            ]
+
+        choices = _serialize(groups[ordered_groups[0]])
+        choice_groups = {
+            group_key or "default": _serialize(groups[group_key])
+            for group_key in ordered_groups
+        }
+        return (choices or None), choice_groups
 
     @staticmethod
     def _build_choices(

@@ -38,15 +38,22 @@ DEFAULT_ACTION_VERBS = (
     "上前", "退后", "坐下", "抬手", "挥手", "皱眉", "开口", "张口", "皱眉",
 )
 
-# 称谓在前：林晚说：“…” / 少年道“…”
+def _compile_speaker_patterns(verbs: tuple[str, ...]):
+    """按言说动词表编译前/后归属正则；动词逐个转义，避免自定义词含正则特殊字符。"""
+
+    verb_alt = "|".join(re.escape(verb) for verb in verbs)
+    before = re.compile(
+        r'(?P<name>[^\W\d_]{2,12})(?:' + verb_alt + r')[道着了过着]?[：:]?[“「"]?'
+    )
+    after = re.compile(
+        r'[”」"][的了]?(?P<name>[^\W\d_]{2,12})(?:' + verb_alt + r")"
+    )
+    return before, after
+
+
+# 称谓在前：林晚说：“…” / 少年道“…”；称谓在后：“…”她答道。
 # 名字字符类用通用文字字符（字母/汉字/假名等），不再限定汉字；捕获后再按停用字过滤。
-_SPEAKER_BEFORE = re.compile(
-    r'(?P<name>[^\W\d_]{2,12})(?:' + "|".join(DEFAULT_SPEECH_VERBS) + r')[道着了过着]?[：:]?[“「"]?'
-)
-# 称谓在后：“…”她答道 / “…”林晚解释
-_SPEAKER_AFTER = re.compile(
-    r'[”」"][的了]?(?P<name>[^\W\d_]{2,12})(?:' + "|".join(DEFAULT_SPEECH_VERBS) + r")"
-)
+_SPEAKER_BEFORE, _SPEAKER_AFTER = _compile_speaker_patterns(DEFAULT_SPEECH_VERBS)
 
 # 叙述环境、方位、时间、常见动作短语：不作为角色候选。
 DEFAULT_NARRATIVE_WORDS = {
@@ -162,6 +169,7 @@ class BriefExtractor:
         self._narrative_words = set(narrative_words) if narrative_words is not None else set(DEFAULT_NARRATIVE_WORDS)
         self._stop_chars = set(stop_chars) if stop_chars is not None else set(DEFAULT_STOP_CHARS)
         self._night_words = tuple(night_words) if night_words is not None else DEFAULT_NIGHT_WORDS
+        self._speaker_before, self._speaker_after = _compile_speaker_patterns(self._speech_verbs)
 
     def extract_characters(self, sections: list[SourceSection]) -> list[CharacterBrief]:
         found: dict[str, CharacterBrief] = {}
@@ -257,7 +265,7 @@ class BriefExtractor:
                 spans.append((appellation, index, index + len(appellation)))
                 start = index + len(appellation)
         # 正则补未知称谓；捕获后清洗并按有效人名过滤，挡掉状语/动词短语。
-        for pattern in (_SPEAKER_BEFORE, _SPEAKER_AFTER):
+        for pattern in (self._speaker_before, self._speaker_after):
             for match in pattern.finditer(text):
                 name = self._clean_name(match.group("name"))
                 if self._is_valid_name(name):
