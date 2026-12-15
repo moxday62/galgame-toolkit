@@ -2,6 +2,13 @@
 
 from .adapter import AdaptResult, NovelAdapter
 from .adapter_interface import PlaceholderStoryAdapter, StoryAdapter
+from .annotator import (
+    AnnotationResult,
+    LlmAnnotator,
+    RuleAnnotator,
+    TextAnnotator,
+    create_annotator,
+)
 from .art_request import CharacterArtRequest, NodeArtRequest, SceneArtRequest
 from .brief import CharacterBrief, PlotPoint, SceneBrief
 from .builder import OutlineBuilder
@@ -24,6 +31,11 @@ __all__ = [
     "StoryExporter",
     "StoryAdapter",
     "PlaceholderStoryAdapter",
+    "TextAnnotator",
+    "RuleAnnotator",
+    "LlmAnnotator",
+    "AnnotationResult",
+    "create_annotator",
     "QuizOption",
     "QuizQuestion",
     "CharacterArtRequest",

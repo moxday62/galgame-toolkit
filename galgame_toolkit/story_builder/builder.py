@@ -2,18 +2,26 @@
 
 from __future__ import annotations
 
-from .brief import BriefExtractor, CharacterBrief, PlotPoint, SceneBrief
+from .annotator import RuleAnnotator, TextAnnotator
+from .brief import CharacterBrief, PlotPoint, SceneBrief
 from .outline import StoryOutline
 from .source import SourceDocument
 
 
 class OutlineBuilder:
-    """把原始小说整理成改编大纲。"""
+    """把原始小说整理成改编大纲。
+
+    标注环节通过 :class:`TextAnnotator` 注入，默认离线规则标注器；外部可传入
+    自写适配器（规则 / 模型 / 混合），下游剧情点与大纲结构保持不变。
+    """
+
+    def __init__(self, annotator: TextAnnotator | None = None) -> None:
+        self._annotator = annotator or RuleAnnotator()
 
     def build(self, document: SourceDocument) -> StoryOutline:
-        extractor = BriefExtractor()
-        characters = extractor.extract_characters(document.sections)
-        scenes = extractor.extract_scenes(document.sections)
+        annotation = self._annotator.annotate(document.sections)
+        characters: list[CharacterBrief] = annotation.characters
+        scenes: list[SceneBrief] = annotation.scenes
         plot_points: list[PlotPoint] = []
 
         for index, section in enumerate(document.sections):
