@@ -266,6 +266,31 @@ def review_resources(manifest_path: str | Path) -> dict[str, Any]:
     }
 
 
+def novel_import_report(result: AdaptResult) -> dict[str, Any]:
+    """汇总小说改编的抽取质量：角色数、台词数、未归属台词数（规则层口径，需人工复核）。"""
+
+    characters = [brief.name for brief in result.outline.characters]
+    total_lines = 0
+    attributed = 0
+    unresolved = 0
+    for node in result.script.nodes.values():
+        for dialogue in node.meta.get("dialogues", []):
+            total_lines += 1
+            if dialogue.get("speaker"):
+                attributed += 1
+            else:
+                unresolved += 1
+
+    return {
+        "character_count": len(characters),
+        "characters": characters,
+        "dialogue_lines": total_lines,
+        "attributed_lines": attributed,
+        "unresolved_lines": unresolved,
+        "nodes": len(result.script.nodes),
+    }
+
+
 def adapt_novel_to_script(
     text: str | None = None,
     file_path: str | Path | None = None,
@@ -275,7 +300,7 @@ def adapt_novel_to_script(
     """一条龙把小说改编成脚本：解析 → 大纲/改编 → 可选导出 JSON。
 
     ``text`` 与 ``file_path`` 二选一；传 ``output_path`` 时把改编脚本落盘。
-    返回 ``document``、``result``（AdaptResult）与可选 ``export_path``。
+    返回 ``document``、``result``（AdaptResult）、质量 ``report`` 与可选 ``export_path``。
     """
 
     if file_path is not None:
@@ -286,7 +311,12 @@ def adapt_novel_to_script(
         raise ValueError("adapt_novel_to_script 需要传入 text 或 file_path")
 
     result = adapt_novel(document)
-    response: dict[str, Any] = {"document": document, "result": result, "export_path": None}
+    response: dict[str, Any] = {
+        "document": document,
+        "result": result,
+        "report": novel_import_report(result),
+        "export_path": None,
+    }
     if output_path is not None:
         response["export_path"] = export_adapted_script(result, output_path)
     return response

@@ -11,6 +11,7 @@ from typing import Any, Sequence
 from .assets.art import CharacterArtSpec
 from .rig.repository import RigProjectRepository
 from .toolbox.analysis import (
+    adapt_novel_to_script,
     analyze_script,
     analyze_conditions,
     analyze_variable_usage,
@@ -198,6 +199,11 @@ def build_parser() -> argparse.ArgumentParser:
     visual_parser = subparsers.add_parser("visual-check", help="对本地图片跑离线视觉 QA（孤立像素/色数预算）")
     visual_parser.add_argument("image", help="待检查图片路径")
     visual_parser.add_argument("--budget", type=int, default=256, help="调色板色数预算上限")
+
+    novel_parser = subparsers.add_parser("novel-import", help="把小说文本改编为剧情脚本")
+    novel_parser.add_argument("file", help="小说文本路径（UTF-8 或 GB18030）")
+    novel_parser.add_argument("--out", required=True, help="输出脚本 JSON 路径；传目录则在其下写 adapted.json")
+    novel_parser.add_argument("--title", default=None, help="小说标题，缺省取文件名")
 
     return parser
 
@@ -432,6 +438,24 @@ def run(argv: Sequence[str] | None = None) -> int:
         report = assess_image_quality(args.image, palette_budget=args.budget)
         print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
         return 0 if report.passed else 1
+
+    if args.command == "novel-import":
+        out_path = Path(args.out)
+        if out_path.suffix == "":
+            out_path = out_path / "adapted.json"
+        response = adapt_novel_to_script(
+            file_path=args.file,
+            title=args.title or "未命名小说",
+            output_path=out_path,
+        )
+        print(
+            json.dumps(
+                {"report": response["report"], "export_path": str(response["export_path"])},
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return 0
 
     parser.print_help()
     return 2

@@ -18,6 +18,7 @@ class OutlineBuilder:
 
         for index, section in enumerate(document.sections):
             summary = self._summarize(section.text)
+            dialogues = [dialogue.to_dict() for dialogue in section.dialogues]
             plot_points.append(
                 PlotPoint(
                     point_id=f"beat_{index + 1:03d}",
@@ -25,6 +26,7 @@ class OutlineBuilder:
                     summary=summary,
                     section_id=section.section_id,
                     characters=[character.name for character in characters],
+                    dialogues=dialogues,
                     scene_id=scenes[index].scene_id if scenes else None,
                     beat_type="chapter",
                     tags=["source_based"],
