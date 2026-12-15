@@ -355,7 +355,7 @@ class LlmReviewer(ScriptReviewer):
     """
 
     def __init__(self, client: OpenAiCompatibleClient | None = None) -> None:
-        self._client = client
+        self._client = client or OpenAiCompatibleClient()
 
     def review(self, draft: ScriptDraft) -> ReviewPass:
         if self._client is None or not self._client.has_credentials():
@@ -423,9 +423,28 @@ class LlmReviewer(ScriptReviewer):
         ]
 
     @staticmethod
-    def _parse_reviews(raw: str) -> list[dict[str, Any]]:
-        """解析模型审查 JSON，剥离代码围栏并容错顶层列表 / 字典。"""
+    def _as_list(value: Any) -> list[Any]:
+        """None / 非列表字段兜底为空列表；模型常把空数组字段返回 null。"""
 
+        return list(value) if isinstance(value, list) else []
+
+    @staticmethod
+    def _parse_reviews(raw: str) -> list[dict[str, Any]]:
+        """解析模型审查 JSON，剥离代码围栏并容错顶层列表 / 字典。
+
+        解析期任何非 :class:`LlmClientError` 异常都归一化为 :class:`LlmClientError`，
+        保证调用方按 LLM 错误兜底。
+        """
+
+        try:
+            return LlmReviewer._parse_reviews_inner(raw)
+        except LlmClientError:
+            raise
+        except Exception as exc:
+            raise LlmClientError(f"模型审查输出解析失败：{exc}") from exc
+
+    @staticmethod
+    def _parse_reviews_inner(raw: str) -> list[dict[str, Any]]:
         text = raw.strip()
         if text.startswith("```"):
             text = text.strip("`")
@@ -442,7 +461,7 @@ class LlmReviewer(ScriptReviewer):
         if isinstance(payload, list):
             entries = payload
         elif isinstance(payload, dict):
-            entries = payload.get("reviews") or []
+            entries = LlmReviewer._as_list(payload.get("reviews"))
         else:
             entries = []
         return [item for item in entries if isinstance(item, dict)]

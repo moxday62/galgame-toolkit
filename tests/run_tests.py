@@ -1477,6 +1477,157 @@ def test_model_name_validation_filters_dirty_names() -> None:
     assert_true(not is_valid_model_name("按你"), "含停用代词字不应通过")
 
 
+
+def test_p0_1_llm_factories_default_construct_client() -> None:
+    import os
+    from galgame_toolkit.story_builder import (
+        LlmAnnotator,
+        LlmReviewer,
+        create_annotator,
+        create_reviewer,
+    )
+
+    os.environ["TOOLKIT_LLM_API_KEY"] = "sk-test-fake-for-check"
+    try:
+        annotator = LlmAnnotator()
+        reviewer = LlmReviewer()
+        assert_true(annotator._client is not None, "不传客户端时应按环境变量默认构造")
+        assert_true(annotator._client.has_credentials(), "应从环境变量读到凭证")
+        assert_true(reviewer._client is not None, "审查器也应默认构造客户端")
+        assert_true(reviewer._client.has_credentials(), "审查器应从环境变量读到凭证")
+        assert_true(isinstance(create_annotator("llm"), LlmAnnotator), "llm 工厂不应产出空客户端")
+        assert_true(isinstance(create_reviewer("llm"), LlmReviewer), "llm 审查工厂不应产出空客户端")
+    finally:
+        os.environ.pop("TOOLKIT_LLM_API_KEY", None)
+
+
+def test_p0_2_hybrid_falls_back_when_model_raises() -> None:
+    from galgame_toolkit.story_builder import HybridAnnotator, LlmClientError, SourceSection
+    from galgame_toolkit.story_builder.source import DialogueLine
+
+    class _BoomModel:
+        def annotate(self, sections):
+            raise LlmClientError("缺凭证 / 不可达")
+
+    section = SourceSection(
+        section_id="s1",
+        title="开场",
+        text="你好。",
+        dialogues=[DialogueLine(speaker="林晚", text="你好。")],
+    )
+    hybrid = HybridAnnotator(model=_BoomModel())
+    result = hybrid.annotate([section])  # 模型失败应回退规则，不冒泡
+    assert_true(result.characters is not None, "回退规则结果应保留角色")
+    assert_true(result.scenes is not None, "回退规则结果应保留场景")
+
+
+def test_p0_3_hybrid_merge_keeps_structured_lines() -> None:
+    from galgame_toolkit.story_builder import (
+        AnnotationResult,
+        HybridAnnotator,
+        SourceSection,
+    )
+    from galgame_toolkit.story_builder.source import DialogueLine
+
+    class _StubModel:
+        def annotate(self, sections):
+            return AnnotationResult(
+                characters=[],
+                scenes=[],
+                structured_lines=[{"line_type": "emotion"}],
+            )
+
+    section = SourceSection(
+        section_id="s1",
+        title="开场",
+        text="你好。",
+        dialogues=[DialogueLine(speaker="林晚", text="你好。")],
+    )
+    hybrid = HybridAnnotator(model=_StubModel())
+    result = hybrid.annotate([section])
+    assert_true(
+        len(result.structured_lines) == 1,
+        f"hybrid 合并不应丢失结构化行：{result.structured_lines}",
+    )
+
+
+def test_p0_4_model_output_null_and_bad_types_safe() -> None:
+    from galgame_toolkit.story_builder import LlmAnnotator, LlmClientError
+
+    payload = (
+        '{"sections": [{"section_id": "s1",'
+        '"dialogues": null, "characters": null, "scenes": null,'
+        '"choices": [{"text": "往前走", "next": null, "conditions": null,'
+        '"effects": null, "group": "g", "option_index": "abc"}],'
+        '"lines": null}]}'
+    )
+    annotations = LlmAnnotator._parse_annotations(payload)
+    assert_true(len(annotations) == 1, "null 空字段应解析为空集合而非崩溃")
+    choice = annotations[0].choices[0]
+    assert_true(choice.conditions == [], "null conditions 应为空列表")
+    assert_true(choice.effects == {}, "null effects 应为空字典")
+    assert_true(choice.option_index == -1, "非法序号应兜底 -1")
+    assert_true(annotations[0].structured_lines == [], "null lines 应为空列表")
+
+    try:
+        LlmAnnotator._parse_annotations("{not json")
+    except LlmClientError:
+        pass
+    else:
+        assert_true(False, "非法 JSON 应归一化为 LlmClientError")
+
+
+def test_p1_5_model_name_rejects_adhesive_phrases() -> None:
+    from galgame_toolkit.story_builder import is_valid_model_name
+
+    for name in ["抬头", "连忙", "转身", "站起来"]:
+        assert_true(not is_valid_model_name(name), f"动作 / 状语短语 {name} 应按规则口径拒绝")
+    assert_true(is_valid_model_name("林晚"), "合法人名应通过")
+
+
+def test_p1_6_backfill_pairs_ordered_and_keeps_speaker() -> None:
+    from galgame_toolkit.story_builder import (
+        LlmAnnotator,
+        ModelAnnotation,
+        ModelDialogue,
+        OpenAiCompatibleClient,
+        SourceSection,
+    )
+    from galgame_toolkit.story_builder.source import DialogueLine
+
+    section = SourceSection(
+        section_id="s1",
+        title="开场",
+        text="嗯。\n嗯。",
+        dialogues=[
+            DialogueLine(speaker="", text="嗯。"),
+            DialogueLine(speaker="", text="嗯。"),
+        ],
+    )
+    annotation = ModelAnnotation(
+        section_id="s1",
+        dialogues=[
+            ModelDialogue(speaker="", text="嗯。"),
+            ModelDialogue(speaker="乙", text="嗯。"),
+        ],
+    )
+    annotator = LlmAnnotator(client=OpenAiCompatibleClient())
+    annotator._backfill([section], [annotation])
+    speakers = [dialogue.speaker for dialogue in section.dialogues]
+    assert_true(speakers == ["", "乙"], f"重复台词应按出现顺序配对：{speakers}")
+
+    section2 = SourceSection(
+        section_id="s1",
+        title="开场",
+        text="喂。",
+        dialogues=[DialogueLine(speaker="甲", text="喂。")],
+    )
+    annotation2 = ModelAnnotation(
+        section_id="s1", dialogues=[ModelDialogue(speaker="", text="喂。")]
+    )
+    annotator._backfill([section2], [annotation2])
+    assert_true(section2.dialogues[0].speaker == "甲", "空 speaker 不应清空已有归属")
+
 def test_scriptline_roundtrip_and_type_validation() -> None:
     from galgame_toolkit.story_builder import (
         EXAMPLE_SCRIPT_LINE,
@@ -5657,6 +5808,12 @@ def main() -> None:
         test_hybrid_annotator_falls_back_to_rule_without_model,
         test_hybrid_merge_prefers_model_and_fills_rule,
         test_model_name_validation_filters_dirty_names,
+        test_p0_1_llm_factories_default_construct_client,
+        test_p0_2_hybrid_falls_back_when_model_raises,
+        test_p0_3_hybrid_merge_keeps_structured_lines,
+        test_p0_4_model_output_null_and_bad_types_safe,
+        test_p1_5_model_name_rejects_adhesive_phrases,
+        test_p1_6_backfill_pairs_ordered_and_keeps_speaker,
         test_scriptline_roundtrip_and_type_validation,
         test_choice_line_roundtrip_keeps_branch,
         test_rule_fallback_emits_no_choice_lines,

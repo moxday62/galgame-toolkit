@@ -38,12 +38,15 @@
 from __future__ import annotations
 
 import json
+import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any
 
 from .brief import (
+    DEFAULT_ACTION_VERBS,
     DEFAULT_NARRATIVE_WORDS,
+    DEFAULT_SPEECH_ADVERBS,
     DEFAULT_STOP_CHARS,
     BriefExtractor,
     CharacterBrief,
@@ -51,7 +54,9 @@ from .brief import (
 )
 from .llm_client import LlmClientError, OpenAiCompatibleClient
 from .scriptline import LINE_CHOICE, is_valid_line_type
-from .source import SourceSection
+from .source import DialogueLine, SourceSection
+
+logger = logging.getLogger(__name__)
 
 
 # ---------- 模型原始输出契约（供适配器映射到中间结构） ----------
@@ -127,14 +132,19 @@ def is_valid_model_name(
     name: str,
     narrative_words: set[str] | None = None,
     stop_chars: set[str] | None = None,
+    speech_adverbs: tuple[str, ...] | list[str] | None = None,
+    action_verbs: tuple[str, ...] | list[str] | None = None,
 ) -> bool:
-    """模型产出的角色名合法性校验：长度、文字字符、停用字与叙事词过滤。
+    """模型产出的角色名合法性校验：长度、文字字符、停用字、叙事词与状语/动作短语过滤。
 
-    与规则抽取口径保持一致；其他语种可在调用时传入覆盖后的叙事词/停用字表。
+    与规则抽取口径保持一致：除停用字与叙事词外，还剔除状语副词、动作动词短语及
+    「地/得/的」结尾的粘连片段；其他语种可在调用时传入覆盖后的词表。
     """
 
     narrative_words = narrative_words if narrative_words is not None else DEFAULT_NARRATIVE_WORDS
     stop_chars = stop_chars if stop_chars is not None else DEFAULT_STOP_CHARS
+    adverbs = tuple(speech_adverbs) if speech_adverbs is not None else DEFAULT_SPEECH_ADVERBS
+    verbs = tuple(action_verbs) if action_verbs is not None else DEFAULT_ACTION_VERBS
     if not name or name in narrative_words:
         return False
     if not (2 <= len(name) <= 12):
@@ -142,6 +152,12 @@ def is_valid_model_name(
     if not any(ch.isalpha() for ch in name):
         return False
     if any(ch in stop_chars for ch in name):
+        return False
+    if any(adverb in name for adverb in adverbs):
+        return False
+    if any(verb in name for verb in verbs):
+        return False
+    if name.endswith(("地", "得", "的")):
         return False
     return True
 
@@ -196,7 +212,7 @@ class LlmAnnotator(TextAnnotator):
         client: OpenAiCompatibleClient | None = None,
         extractor: BriefExtractor | None = None,
     ) -> None:
-        self._client = client
+        self._client = client or OpenAiCompatibleClient()
         self._extractor = extractor or BriefExtractor()
 
     def annotate(self, sections: list[SourceSection]) -> AnnotationResult:
@@ -298,9 +314,44 @@ class LlmAnnotator(TextAnnotator):
         ]
 
     @staticmethod
-    def _parse_annotations(raw: str) -> list[ModelAnnotation]:
-        """解析模型 JSON 输出，剥离代码围栏并容错顶层列表 / 字典。"""
+    def _as_list(value: Any) -> list[Any]:
+        """None / 非列表字段兜底为空列表；模型常把空数组字段返回 null。"""
 
+        return list(value) if isinstance(value, list) else []
+
+    @staticmethod
+    def _as_dict(value: Any) -> dict[str, Any]:
+        """None / 非字典字段兜底为空字典。"""
+
+        return dict(value) if isinstance(value, dict) else {}
+
+    @staticmethod
+    def _as_int(value: Any, default: int = -1) -> int:
+        """非法 / 空序号兜底默认值；``"abc"`` / None 不抛 ValueError。"""
+
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return default
+
+    @staticmethod
+    def _parse_annotations(raw: str) -> list[ModelAnnotation]:
+        """解析模型 JSON 输出，剥离代码围栏并容错顶层列表 / 字典。
+
+        模型对空数组 / 空对象字段常返回 ``null``，序号可能给非数字字符串；这里统一
+        做 None 安全取值。解析期任何非 :class:`LlmClientError` 异常（TypeError /
+        ValueError 等）都归一化为 :class:`LlmClientError`，保证调用方按 LLM 错误兜底。
+        """
+
+        try:
+            return LlmAnnotator._parse_annotations_inner(raw)
+        except LlmClientError:
+            raise
+        except Exception as exc:
+            raise LlmClientError(f"模型标注输出解析失败：{exc}") from exc
+
+    @staticmethod
+    def _parse_annotations_inner(raw: str) -> list[ModelAnnotation]:
         text = raw.strip()
         if text.startswith("```"):
             text = text.strip("`")
@@ -333,17 +384,17 @@ class LlmAnnotator(TextAnnotator):
                     speaker=str(item.get("speaker", "")).strip(),
                     text=str(item.get("text", "")).strip(),
                 )
-                for item in entry.get("dialogues", [])
+                for item in LlmAnnotator._as_list(entry.get("dialogues"))
                 if isinstance(item, dict)
             ]
             characters = [
                 ModelCharacter(
                     name=str(item.get("name", "")).strip(),
                     role=str(item.get("role", "support")).strip() or "support",
-                    personality=[str(x) for x in item.get("personality", [])],
-                    relationships=[str(x) for x in item.get("relationships", [])],
+                    personality=[str(x) for x in LlmAnnotator._as_list(item.get("personality"))],
+                    relationships=[str(x) for x in LlmAnnotator._as_list(item.get("relationships"))],
                 )
-                for item in entry.get("characters", [])
+                for item in LlmAnnotator._as_list(entry.get("characters"))
                 if isinstance(item, dict)
             ]
             scenes = [
@@ -351,22 +402,24 @@ class LlmAnnotator(TextAnnotator):
                     name=str(item.get("name", "")).strip(),
                     atmosphere=str(item.get("atmosphere", "日常")).strip() or "日常",
                 )
-                for item in entry.get("scenes", [])
+                for item in LlmAnnotator._as_list(entry.get("scenes"))
                 if isinstance(item, dict)
             ]
             choices = [
                 ModelChoice(
                     text=str(item.get("text", "")).strip(),
                     next=str(item.get("next") or "") or None,
-                    conditions=list(item.get("conditions", [])),
-                    effects=dict(item.get("effects", {})),
+                    conditions=LlmAnnotator._as_list(item.get("conditions")),
+                    effects=LlmAnnotator._as_dict(item.get("effects")),
                     group=str(item.get("group", "")).strip(),
-                    option_index=int(item.get("option_index", -1)),
+                    option_index=LlmAnnotator._as_int(item.get("option_index")),
                 )
-                for item in entry.get("choices", [])
+                for item in LlmAnnotator._as_list(entry.get("choices"))
                 if isinstance(item, dict)
             ]
-            raw_lines = entry.get("lines") or entry.get("structured_lines") or []
+            raw_lines = LlmAnnotator._as_list(
+                entry.get("lines") or entry.get("structured_lines")
+            )
             structured: list[dict[str, Any]] = []
             for line_index, raw_line in enumerate(raw_lines):
                 if not isinstance(raw_line, dict):
@@ -433,10 +486,17 @@ class LlmAnnotator(TextAnnotator):
             section = by_id.get(annotation.section_id)
             if section is None:
                 continue
-            existing = {self._norm(dialogue.text): dialogue for dialogue in section.dialogues}
+            # 同文本台词按出现顺序配对：相同文本多条时逐条弹出，避免后一条覆盖前一条。
+            pool: dict[str, list[DialogueLine]] = {}
+            for dialogue in section.dialogues:
+                pool.setdefault(self._norm(dialogue.text), []).append(dialogue)
             for dialogue in annotation.dialogues:
-                target = existing.get(self._norm(dialogue.text))
-                if target is not None:
+                bucket = pool.get(self._norm(dialogue.text)) or []
+                if not bucket:
+                    continue
+                target = bucket.pop(0)
+                # 空 speaker 表示归属不确定，不覆盖已有归属，避免把已判定的说话人清成空。
+                if dialogue.speaker:
                     target.speaker = dialogue.speaker
 
     def _build_briefs(
@@ -524,7 +584,12 @@ class HybridAnnotator(TextAnnotator):
         if self._model is None:
             # 未注入模型时退化为纯规则兜底，保持最小闭环。
             return rule_result
-        model_result = self._model.annotate(sections)
+        try:
+            model_result = self._model.annotate(sections)
+        except Exception as exc:
+            # 模型缺凭证、网络或解析异常都不应冲掉已算好的规则结果；规则兜底闭环。
+            logger.warning("模型标注失败，回退规则兜底：%s", exc)
+            return rule_result
         return self._merge(rule_result, model_result)
 
     @staticmethod
@@ -559,6 +624,7 @@ class HybridAnnotator(TextAnnotator):
         return AnnotationResult(
             characters=self._merge_characters(rule_result.characters, model_result.characters),
             scenes=self._merge_scenes(rule_result.scenes, model_result.scenes),
+            structured_lines=model_result.structured_lines or rule_result.structured_lines,
         )
 
 
