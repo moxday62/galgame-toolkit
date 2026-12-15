@@ -19,6 +19,11 @@ class UIAsset:
     kind: str
     position: str | None = None
     scale: float = 1.0
+    width: int | None = None
+    height: int | None = None
+    anchor: str = "center"
+    states: dict[str, str] = field(default_factory=dict)
+    slice: dict[str, Any] = field(default_factory=dict)
     meta: dict[str, Any] = field(default_factory=dict)
 
 
@@ -34,5 +39,10 @@ class UIRegistry(AssetRegistry[UIAsset]):
             kind=raw.get("kind", "unknown"),
             position=raw.get("position"),
             scale=raw.get("scale", 1.0),
+            width=raw.get("width"),
+            height=raw.get("height"),
+            anchor=raw.get("anchor", "center"),
+            states=raw.get("states", {}),
+            slice=raw.get("slice", {}),
             meta=raw.get("meta", {}),
         )

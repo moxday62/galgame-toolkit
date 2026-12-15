@@ -11,7 +11,14 @@ from .loop import RenderLoop
 from .pygame_renderer import PygameRenderer
 from .renderer import NullRenderer, Renderer
 from .scene import RenderBackground, RenderCG, RenderCamera, RenderCharacter, RenderDialogueBox, RenderScene
-from .text_layout import DialogueLayout, layout_dialogue, wrap_text
+from .text_layout import (
+    ALIGNMENTS,
+    DialogueLayout,
+    TextBox,
+    layout_dialogue,
+    layout_text,
+    wrap_text,
+)
 
 __all__ = [
     "Renderer",
@@ -42,5 +49,8 @@ __all__ = [
     "RenderLoop",
     "DialogueLayout",
     "layout_dialogue",
+    "layout_text",
+    "TextBox",
+    "ALIGNMENTS",
     "wrap_text",
 ]

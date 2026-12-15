@@ -22,6 +22,11 @@ class CGAsset:
     layer: str = "cg"
     scale: float = 1.0
     visible: bool = True
+    position: str = "center"
+    offset_x: int = 0
+    offset_y: int = 0
+    fade_in: float = 0.0
+    order: int = 0
     meta: dict[str, Any] = field(default_factory=dict)
 
 
@@ -39,5 +44,10 @@ class CGRegistry(AssetRegistry[CGAsset]):
             layer=raw.get("layer", "cg"),
             scale=raw.get("scale", 1.0),
             visible=raw.get("visible", True),
+            position=raw.get("position", "center"),
+            offset_x=raw.get("offset_x", 0),
+            offset_y=raw.get("offset_y", 0),
+            fade_in=raw.get("fade_in", 0.0),
+            order=raw.get("order", 0),
             meta=raw.get("meta", {}),
         )

@@ -3994,6 +3994,135 @@ def test_generator_backend_reads_settings_fallback() -> None:
     assert_true(getattr(comfy, "base_url", None) == "http://127.0.0.1:9999", "ComfyUI 后端应回落 settings 端点")
 
 
+def test_text_layout_align_padding_and_clip() -> None:
+    from galgame_toolkit.render.text_layout import TextBox, layout_dialogue, layout_text
+
+    layout = layout_dialogue(
+        "一二三四五六七八九十",
+        20,
+        max_chars=5,
+        align="center",
+        padding=(1, 2, 1, 2),
+        max_lines=2,
+    )
+    assert_true(layout.align == "center", "应记录对齐方式")
+    assert_true(layout.padding == (1, 2, 1, 2), "内边距应规范化")
+    assert_true(layout.truncated, "超出行数应标记截断")
+    assert_true(len(layout.visible_lines) == 2, "可见行数应受限")
+    assert_true(layout.visible_lines[-1].endswith("…"), "末行应补省略号")
+
+    box = TextBox(x=10, y=20, width=200, height=120, align="right", max_lines=3)
+    laid = layout_text("测试文本", box, font_size=20, max_chars=20)
+    assert_true(laid.align == "right", "TextBox 对齐应传入排版")
+
+    raised = False
+    try:
+        layout_dialogue("x", align="diagonal")
+    except ValueError:
+        raised = True
+    assert_true(raised, "非法对齐应抛错")
+
+
+def test_choice_layout_config_grid_and_align() -> None:
+    from galgame_toolkit.ui.choice_layout import ChoiceLayout, ChoiceLayoutConfig
+
+    default = ChoiceLayout(width=1280, height=720)
+    buttons = default.build([{"text": "A"}, {"text": "B"}])
+    assert_true(buttons[0].x == 80 and buttons[0].width == 1280 - 160, "默认左边距与自适应宽度兼容")
+    assert_true(buttons[0].height == 56 and default.config.gap == 16, "默认按钮高与间距兼容")
+
+    grid = ChoiceLayout(width=1280, height=720, config=ChoiceLayoutConfig(orientation="grid", columns=2))
+    grid_buttons = grid.build([{"text": "A"}, {"text": "B"}, {"text": "C"}, {"text": "D"}])
+    assert_true(grid_buttons[1].x > grid_buttons[0].x, "网格第二列应在右侧")
+    assert_true(grid_buttons[2].y > grid_buttons[0].y, "网格第二行应在下一行")
+
+    center = ChoiceLayout(width=1280, height=720, config=ChoiceLayoutConfig(align="center", button_width=400))
+    center_buttons = center.build([{"text": "A"}])
+    assert_true(center_buttons[0].width == 400 and center_buttons[0].x == (1280 - 400) // 2, "居中定宽按钮应水平居中")
+
+    raised = False
+    try:
+        ChoiceLayoutConfig(align="diagonal")
+    except ValueError:
+        raised = True
+    assert_true(raised, "非法对齐配置应抛错")
+
+
+def test_settings_theme_and_layout_roundtrip() -> None:
+    from galgame_toolkit.ui.settings import SettingsState
+
+    state = SettingsState(
+        dialogue_align="justify",
+        dialogue_padding=(10, 8),
+        dialogue_text_color="#fff",
+        choice_layout={"columns": 2},
+    )
+    restored = SettingsState.from_dict(state.to_dict())
+    assert_true(restored.dialogue_align == "justify", "对齐应往返")
+    assert_true(restored.dialogue_padding == (10, 8), "内边距应往返")
+    assert_true(restored.choice_layout["columns"] == 2, "选项布局配置应往返")
+
+    bad = SettingsState(dialogue_align="diagonal")
+    assert_true(len(bad.validate()) >= 1, "非法对齐应报错")
+
+
+def test_importer_scans_assets_into_manifest() -> None:
+    from galgame_toolkit.assets import build_bundle, create_minimal_png, scan_assets
+
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        (root / "characters" / "luna").mkdir(parents=True)
+        (root / "backgrounds").mkdir()
+        (root / "cg").mkdir()
+        (root / "ui").mkdir()
+        (root / "audio").mkdir()
+        (root / "characters" / "luna" / "smile.png").write_bytes(create_minimal_png(8, 8))
+        (root / "backgrounds" / "gate.png").write_bytes(create_minimal_png(8, 8))
+        (root / "cg" / "bridge.png").write_bytes(create_minimal_png(8, 8))
+        (root / "ui" / "btn.png").write_bytes(create_minimal_png(8, 8))
+        (root / "audio" / "bgm1.mp3").write_bytes(b"fake")
+
+        manifest = scan_assets(root)
+        assert_true("luna" in manifest["characters"], "应扫描到角色目录")
+        assert_true(
+            manifest["characters"]["luna"]["portraits"]["smile"] == "characters/luna/smile.png",
+            "角色立绘路径应相对登记",
+        )
+        assert_true("gate" in manifest["backgrounds"], "应扫描背景")
+        assert_true("bridge" in manifest["cg"], "应扫描 CG")
+        assert_true("btn" in manifest["ui"], "应扫描 UI")
+        assert_true("bgm1" in manifest["audio"], "应扫描音频")
+
+        bundle = build_bundle(root)
+        assert_true(bundle.characters.has("luna") and bundle.backgrounds.has("gate"), "资源包应完成登记")
+
+
+def test_asset_geometry_fields_parse() -> None:
+    from galgame_toolkit.assets.registry.background_registry import BackgroundRegistry
+    from galgame_toolkit.assets.registry.cg_registry import CGRegistry
+    from galgame_toolkit.assets.registry.character_registry import CharacterRegistry
+    from galgame_toolkit.assets.registry.ui_registry import UIRegistry
+
+    char = CharacterRegistry().parse("luna", {"name": "L", "position": "left", "scale": 1.2, "offset_x": 5, "opacity": 0.9})
+    assert_true(char.position == "left" and char.scale == 1.2 and char.offset_x == 5 and char.opacity == 0.9, "角色几何字段应解析")
+
+    bg = BackgroundRegistry().parse("gate", {"path": "bg.png", "fit_mode": "cover", "parallax": 0.3})
+    assert_true(bg.fit_mode == "cover" and bg.parallax == 0.3, "背景填充与视差应解析")
+
+    cg = CGRegistry().parse("bridge", {"name": "B", "path": "cg.png", "order": 2, "fade_in": 0.5})
+    assert_true(cg.order == 2 and cg.fade_in == 0.5, "CG 层级与淡入应解析")
+
+    ui = UIRegistry().parse("btn", {"name": "B", "path": "ui.png", "states": {"hover": "btn_h.png"}, "width": 120})
+    assert_true(ui.width == 120 and ui.states.get("hover") == "btn_h.png", "UI 状态图与尺寸应解析")
+
+    raised = False
+    try:
+        CharacterRegistry().parse("x", {"position": "middle"})
+    except ValueError:
+        raised = True
+    assert_true(raised, "非法角色站位应抛错")
+
+
 def test_probe_module_does_not_bind_rig_at_import() -> None:
     import inspect
 
@@ -4556,6 +4685,11 @@ def main() -> None:
         test_preset_pipelines_run_pure_data,
         test_toolkit_settings_roundtrip_and_validate,
         test_generator_backend_reads_settings_fallback,
+        test_text_layout_align_padding_and_clip,
+        test_choice_layout_config_grid_and_align,
+        test_settings_theme_and_layout_roundtrip,
+        test_importer_scans_assets_into_manifest,
+        test_asset_geometry_fields_parse,
         test_probe_module_does_not_bind_rig_at_import,
         test_rig_package_lazy_exports_resolve,
         test_rig_package_does_not_eager_import_submodules,

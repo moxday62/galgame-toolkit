@@ -4,6 +4,9 @@ from dataclasses import dataclass, field
 from typing import Any
 
 
+DIALOGUE_ALIGNS = {"left", "center", "right", "justify"}
+
+
 @dataclass
 class SettingsState:
     text_speed: float = 0.03
@@ -22,6 +25,12 @@ class SettingsState:
     dialogue_position: str = "bottom"
     dialogue_font_size: int = 24
     dialogue_line_height: int | None = None
+    dialogue_align: str = "left"
+    dialogue_padding: int | tuple[int, int, int, int] = 0
+    dialogue_text_color: str | None = None
+    dialogue_highlight_color: str | None = None
+    name_box_color: str | None = None
+    choice_layout: dict[str, Any] = field(default_factory=dict)
     extra: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -42,6 +51,12 @@ class SettingsState:
             "dialogue_position": self.dialogue_position,
             "dialogue_font_size": self.dialogue_font_size,
             "dialogue_line_height": self.dialogue_line_height,
+            "dialogue_align": self.dialogue_align,
+            "dialogue_padding": self.dialogue_padding,
+            "dialogue_text_color": self.dialogue_text_color,
+            "dialogue_highlight_color": self.dialogue_highlight_color,
+            "name_box_color": self.name_box_color,
+            "choice_layout": dict(self.choice_layout),
             "extra": dict(self.extra),
         }
 
@@ -56,7 +71,7 @@ class SettingsState:
         return cls()
 
     def validate(self) -> list[str]:
-        """校验音量、速度与字号范围；返回错误列表，空列表表示合法。"""
+        """校验音量、速度、字号与排版参数范围；返回错误列表，空列表表示合法。"""
 
         errors: list[str] = []
         for name in ("bgm_volume", "se_volume", "voice_volume"):
@@ -71,4 +86,10 @@ class SettingsState:
             errors.append("对话框字号不能小于 1")
         if self.dialogue_line_height is not None and self.dialogue_line_height < 1:
             errors.append("对话框行高不能小于 1")
+        if self.dialogue_align not in DIALOGUE_ALIGNS:
+            errors.append(f"对话框对齐必须为 {sorted(DIALOGUE_ALIGNS)}")
+        padding = self.dialogue_padding
+        pad_values = padding if isinstance(padding, tuple) else (padding,)
+        if any(not isinstance(v, int) or v < 0 for v in pad_values):
+            errors.append("对话框内边距必须为非负整数")
         return errors

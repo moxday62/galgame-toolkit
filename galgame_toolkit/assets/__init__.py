@@ -14,6 +14,7 @@ from __future__ import annotations
 import importlib
 from typing import Any
 
+from .importer import build_bundle, scan_assets
 from .manifest import load_manifest, write_manifest_template
 from .probe import AssetProbe, AssetProbeReport, create_minimal_png
 from .registry import ResourceBundle
@@ -122,6 +123,8 @@ __all__ = [
     "ResourceBundle",
     "load_manifest",
     "write_manifest_template",
+    "scan_assets",
+    "build_bundle",
     # 惰性符号
     "CharacterLayer",
     "BackgroundLayer",

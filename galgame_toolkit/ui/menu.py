@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from .choice_layout import ChoiceButton, ChoiceLayout, ChoiceLayoutConfig
 from .input_event import InputEvent
 
 
@@ -66,6 +67,19 @@ class MainMenu:
             return self.selected_entry
 
         return None
+
+    def layout_buttons(
+        self,
+        width: int = 1280,
+        height: int = 720,
+        config: ChoiceLayoutConfig | None = None,
+    ) -> list[ChoiceButton]:
+        """按布局配置把菜单项排成可命中按钮，复用选项布局规则。"""
+
+        layout = ChoiceLayout(width=width, height=height, config=config)
+        return layout.build(
+            [{"text": entry.get("label", ""), "payload": entry} for entry in self.entries]
+        )
 
     def to_dict(self) -> dict[str, Any]:
         return {

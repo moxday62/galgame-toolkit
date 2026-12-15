@@ -1,6 +1,6 @@
 # Galgame Python 工具库
 
-一个面向 AI 剧情生成与视觉小说开发的 Python 函数库，覆盖剧情节点、分支选项、变量好感度、条件标签、存档回滚、对话回顾、资源注册、演出指令、设置项、插件扩展、基础输入交互和素材探测。当前版本：`0.15.18`。
+一个面向 AI 剧情生成与视觉小说开发的 Python 函数库，覆盖剧情节点、分支选项、变量好感度、条件标签、存档回滚、对话回顾、资源注册、演出指令、设置项、插件扩展、基础输入交互和素材探测。当前版本：`0.15.19`。
 
 > ## ⚠️ 实验原型 · 未经过严谨测试（请先阅读）
 >
@@ -364,7 +364,8 @@ frame = engine.next()
 - `AudioArtSpec`：音频资产元数据。`kind` 取 `bgm` / `voice` / `se` / `ambient`；`volume` 限定 0~1，`duration` 非负，非法类型与越界值在 `validate()` 中报错。
 - `ResourceBundle`：聚合角色、背景、CG、音频注册表。
 - 美术规格：角色表情差分、服装差分、背景光影、画布尺寸、色板与元数据；`CharacterArtSpec` / `BackgroundArtSpec` 的画布宽高须为正整数，边框最大占比在 `0~1`、身体保留边距非负，越界项经 `validate()` 报告。
-- 素材管线：目录规范、缺失素材检查、SVG 占位图生成。
+- 素材管线：目录规范、缺失素材检查、SVG 占位图生成；`assets.importer` 可按约定子目录扫描本地素材自动登记（`scan_assets(root)` 产出 Manifest 字典，`build_bundle(root)` 直接构造资源包），约定 `characters/<id>/<表情或差分>.png`、`backgrounds/`、`cg/`、`ui/`、`audio/`，路径以相对根目录的 POSIX 形式存放，不解析像素、不拉起后端进程；
+- 素材几何字段：角色立绘补站位（`left/center/right`）、缩放、水平/垂直偏移、图层、可见性、透明度；背景补填充方式（`cover/contain/stretch/tile`）、位置、缩放、视差、淡入；CG 补位置、偏移、淡入、层级顺序；UI 素材补宽高、锚点、状态图组与九宫格切片；枚举与非负范围在注册表 `parse` 时校验。
 - 像素化后处理（`assets.art.pixelize`，可选 `image` 依赖）：裁底边、BOX 降采样、白底按亮度渐隐成透明、可选锁定色板最近色量化；纯本地变换，不依赖 ComfyUI 服务或在线模型，色板由调用方传入，工具库不内置项目专属配色；尺寸为正整数、底部裁切比例在 `[0,1)`、白底阈值在 `[0,255]`，越界参数在入口即抛 `ValueError`。
 - `manifest`：从 JSON 清单加载资源包。
 
@@ -684,7 +685,7 @@ settings = SettingsState(
 )
 ```
 
-`SettingsState.validate()` 校验 BGM/SE/语音音量在 `0~1`、文本速度与自动播放间隔非负、对话框字号与行高不小于 1；返回错误列表，空列表即合法，不抛异常。
+`SettingsState.validate()` 校验 BGM/SE/语音音量在 `0~1`、文本速度与自动播放间隔非负、对话框字号与行高不小于 1、对话框对齐落在 `left/center/right/justify`、内边距为非负整数；返回错误列表，空列表即合法，不抛异常。除既有图路径/遮罩色/位置/字号行高外，状态还可携带对话框对齐 `dialogue_align`、内边距 `dialogue_padding`、正文/高亮/名字框配色 `dialogue_text_color` / `dialogue_highlight_color` / `name_box_color`，以及选项布局覆盖 `choice_layout`（方向/对齐/停靠/宽高/间距/列数等），全部经 `to_dict` / `from_dict` 往返。
 
 ## 资源 Manifest
 
@@ -1053,14 +1054,14 @@ assert report.passed
 - 统一 `InputEvent`：后端把点击、按键、触摸转换成同一结构，内置确认键 / 上下导航 / 回退键 / 数字键分类；
 - 事件归一化映射：`map_raw_event` 把后端原始事件（dict 或 pygame-like 对象）统一转换成 `InputEvent`，兼容鼠标左右键/坐标、按键名归一化与退出事件（`quit`），未知事件忽略；不绑定具体窗口框架，`RenderLoop.process_raw_event` 为其分发入口；
 - 事件泵与主循环：`RenderLoop.poll_raw_events()` 从可注入事件源取一批原始事件（缺省尝试 `pygame.event.get()`，框架不可用时返回空列表），`pump_events()` 批量归一化并分发；`run(max_frames, stop_on_quit)` 驱动 setup → 取事件 → 分发 → 渲染 的常驻循环，收到退出事件或达到帧数上限后 teardown；节点间隙的无效事件被忽略，不中断循环；
-- `ChoiceLayout`：选项按钮布局、命中检测、当前高亮项维护，帧数据带 `selected` 标记供渲染层高亮；
+- `ChoiceLayout`：选项按钮布局、命中检测、当前高亮项维护，帧数据带 `selected` 标记供渲染层高亮；`ChoiceLayoutConfig` 可调排列方向（竖排/网格均分）、水平对齐（左/中/右）、按钮停靠位置（顶/中/底）、按钮宽高、间距、边距与网格列数，默认几何复现原有竖排按钮；
 - 引擎事件分发：
   - 鼠标左键命中选项进入分支；点击空白先补全打字机，已完成且无选项时推进下一节点；
   - ↑/↓ 在选项间循环移动高亮；数字键 1..n 直接选择对应选项；回车/空格确认当前高亮；
   - 鼠标右键 / Esc 回退上一节点（无历史时停留）；
 - `MainMenu.handle_event`：主菜单接入同一事件流，支持上下移动、数字键直选、确认返回选中条目；
 - 打字机状态机：按索引推进、完整显示、重置；
-- 对话框排版：台词按可用宽度自动折行，字号/行高可在设置项配置（`dialogue_font_size` / `dialogue_line_height`），渲染层按折行逐行绘制，说话人叠在名字框位置；富文本分段着色尚未接入；
+- 对话框排版：台词按可用宽度自动折行，字号/行高可在设置项配置（`dialogue_font_size` / `dialogue_line_height`），渲染层按折行逐行绘制，说话人叠在名字框位置；`text_layout` 提供对齐（左/中/右/两端对齐）、内边距、文本框几何（`TextBox`：x/y/宽/高/对齐/最大行数/裁剪省略号）与超出行数截断标记，`layout_text` / `layout_dialogue` 返回可见行、内边距与截断状态；富文本分段着色尚未接入；
 - 图片缓存：按路径记录素材存在性、缺失状态和后端图片对象；
 - 角色绑定：部件层级、网格、面部动作、表情预设、动作片段；姿态求值沿父子层级累积位置/旋转/缩放/透明度，并对关键帧做线性插值；动作播放器维护时钟、循环/回绕与动作切换；运行时状态量含头部位姿、视线、眉眼、嘴型、腮红、耳尾与呼吸，配 7 套表情标定、13 段弹簧标定、单次/循环动作曲线、字段速率表逼近、idle/thinking 漂移与身体跟随。
 - 后端抽象：静态差分后端与纯 Python Rig2D 部件骨骼后端已接入，Live2D、Spine、DragonBones 等原生后端可独立替换。角色后端注册表除内置实例覆盖外，还支持 `register_factory(name, factory)` 注入外部后端构造函数，查找顺序为已注册实例 → 实例工厂 → 内置类映射，便于第三方扩展新后端而不改库内代码。

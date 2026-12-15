@@ -45,6 +45,22 @@
 1. ~~可选：抽象渲染/场景接口，便于接入 Web/Godot/Unity 后端~~（0.15.13 已落地为 `SceneSource` / `SceneBuilder` 协议；真实跨引擎后端接入仍属后续专项）。
 2. 复核 `assets/` 与 `rig/` 之间的兄弟层引用：probe 已方法内惰性加载，rig 包级已惰性导出，方向合规（L1 平级纯解析），无需下沉。
 
+## 本轮落地结果（0.15.19）
+
+**改动**
+- 文本排版补强：`render/text_layout.py` 重写，新增对齐集合 `ALIGNMENTS`（left/center/right/justify）、文本框 `TextBox`（x/y/宽/高/内边距/对齐/最大行数/裁剪省略号）与 `layout_text()`；`layout_dialogue` 扩参对齐、内边距、最大行数、省略号，返回可见行、内边距与截断状态；既有 `wrap_text` / `layout_dialogue` 签名与行为保持兼容。`render/__init__.py` 补导出对齐集合、`TextBox`、`layout_text`。
+- 选项/菜单布局参数化：`ui/choice_layout.py` 重写为 `ChoiceLayoutConfig`（方向竖排/网格、对齐左/中/右、停靠顶/中/底、边距、按钮高、间距、列数、定宽、顶部偏移），默认值复现原有竖排几何；`MainMenu.layout_buttons` 复用同一布局；`ui/__init__.py` 补导出 `ChoiceLayoutConfig`。
+- 设置项主题与排版窗口：`ui/settings.py` 的 `SettingsState` 补 `dialogue_align` / `dialogue_padding` / `dialogue_text_color` / `dialogue_highlight_color` / `name_box_color` / `choice_layout`，`to_dict` / `from_dict` / `validate` 同步，校验对齐枚举与内边距非负。
+- 素材导入与几何字段：新建 `assets/importer.py`（`scan_assets` / `build_bundle`，按约定子目录扫描登记、相对 POSIX 路径）；角色/背景/CG/UI 注册表补站位/填充/位置/缩放/偏移/图层/可见性/透明度/视差/淡入/层级/宽高/锚点/状态图/九宫格等几何字段，并在 `parse` 做枚举与非负范围校验；`assets/__init__.py` 直导扫描入口。
+
+**自测**
+- 全量回归 **210 项通过、0 失败、0 跳过**；`compileall` 干净；分层扫描总相对导入 276 条、反向/可疑 74，无新增 L1/L0→L2 反向边（唯一 L0→L2 仍为 `common/plugin.py -> engine` 的 TYPE_CHECKING 样板）。
+- 新增用例：对齐/内边距/裁剪与非法对齐报错、竖排默认几何兼容、网格均分与居中定宽、设置项往返与非法对齐校验、目录扫描登记五类素材、几何字段解析与非法站位报错。
+
+**自评**
+- 已达成：排版与 UI 设计可调——对话框对齐/内边距/框几何/溢出裁剪、选项与菜单布局可配、设置项收拢主题配色与排版参数；素材可按目录自动扫描登记并携带几何字段，注册表对枚举/范围做入口校验。
+- 未达成（本轮范围外）：富文本分段着色尚未接入；扫描器不读实际图片宽高；`StoryAdapter` 可注入工厂按用户暂缓；拆独立 wheel 与按依赖级别落包仍待将来。
+
 ## 本轮落地结果（0.15.18）
 
 **改动**
