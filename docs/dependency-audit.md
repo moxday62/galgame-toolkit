@@ -45,6 +45,21 @@
 1. ~~可选：抽象渲染/场景接口，便于接入 Web/Godot/Unity 后端~~（0.15.13 已落地为 `SceneSource` / `SceneBuilder` 协议；真实跨引擎后端接入仍属后续专项）。
 2. 复核 `assets/` 与 `rig/` 之间的兄弟层引用：probe 已方法内惰性加载，rig 包级已惰性导出，方向合规（L1 平级纯解析），无需下沉。
 
+## 本轮落地结果（0.15.20）
+
+**改动**
+- 读取层编码与异常：`story_builder/source.py` 重写，`parse_file` 依次回退 UTF-8（含 BOM）/ GB18030；缺文件、空文档、编码无法识别抛 `common/errors.py` 新增的 `NovelParseError`（继承 `GalgameError`）；章节标题正则扩宽（第X章/回/节/卷/篇、序章/楔子/引子/尾声/终章/番外、卷一、数字编号、markdown `#` 标题）；无标题整篇按自然段拆多段；台词切出 `DialogueLine`（speaker/text，未归属留空）。
+- 角色与说话人抽取：`story_builder/brief.py` 重写，称谓表优先定位、正则补未知称谓；归属片段经首尾清洗 + 虚词/副词/代词/停用字过滤 + 长度 2–4 纯中文校验；未知称谓需全文重复出现才进角色简报；就近归属窗口内只对有效称谓回填，未归属台词留空待复核；`CharacterBrief.speaker_lines`、`PlotPoint.dialogues` 入结构与导出。
+- 改编与门面：`adapter.py` 节点 speaker 按归属回填、无归属按旁白，角色挂载与 speaker 解耦，空角色兜底通用选项，未归属台词打 `speaker_unresolved` 标记；`toolbox/analysis.py` 新增 `novel_import_report`（角色数/台词行数/已归属/未归属/节点数），`adapt_novel_to_script` 响应带 `report`；`cli.py` 新增扁平子命令 `novel-import <file> --out <dir-or-json> [--title]`。
+
+**自测**
+- 全量回归 **217 项通过、0 失败、0 跳过**；`compileall` 干净；分层扫描总相对导入 278 条、反向/可疑 75，无新增 L1/L0→L2 反向边（唯一 L0→L2 仍为 `common/plugin.py -> engine` 的 TYPE_CHECKING 样板）；`toolbox/analysis -> story_builder.source` 为门面向下调用，方向合规。
+- 新增用例：GB18030 回退读取与来源文件回填、缺文件/空文档/空字节抛 `NovelParseError`、四类变体标题识别、称谓在前台词归属、角色名剔除状语/代词短语、质量报告统计字段、CLI `novel-import` 落盘 adapted.json。
+
+**自评**
+- 已达成：小说导入链路的读取健壮性（编码回退、异常封装、变体标题）与角色/台词抽取不再把叙述短语误判成角色；未归属台词显式留空并在报告里计数，便于人工或后续 LLM 适配器复核；CLI 提供一条龙导入入口。
+- 未达成（规则层占位，待 LLM 适配器）：散文中罕见人名/第一人称说话人纯规则抽不全；情节概括仍为规则截断，选项模板套话、问答题占位、美术需求卡空泛、场景与章节硬绑尚未扩写。
+
 ## 本轮落地结果（0.15.19）
 
 **改动**

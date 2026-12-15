@@ -58,3 +58,7 @@ class SaveError(GalgameError):
 
 class EngineStateError(GalgameError):
     """引擎当前状态不允许执行该操作。"""
+
+
+class NovelParseError(GalgameError):
+    """小说资料读取或解析失败：文件缺失、编码无法识别、空文档等。"""

@@ -146,16 +146,29 @@ class NovelAdapter:
         scene: SceneBrief | None,
         next_node: str | None,
     ) -> StoryNode:
+        dialogues = list(getattr(point, "dialogues", None) or [])
+        attributed = [dialogue for dialogue in dialogues if dialogue.get("speaker")]
+        unresolved = [dialogue["text"] for dialogue in dialogues if not dialogue.get("speaker")]
+
         speaker = "旁白"
         character: dict[str, Any] | None = None
-        if characters:
-            speaker = characters[0].name
+        char_by_name = {brief.name: brief for brief in characters}
+        primary_brief = characters[0] if characters else None
+        if attributed:
+            primary_name = attributed[0]["speaker"]
+            speaker = primary_name
+            primary_brief = char_by_name.get(primary_name) or primary_brief
+        if primary_brief:
             character = {
-                "character_id": characters[0].character_id,
+                "character_id": primary_brief.character_id,
                 "position": "center",
                 "expression": "neutral",
                 "outfit": "default",
             }
+
+        tags = list(point.tags) + ["adapted"]
+        if unresolved:
+            tags.append("speaker_unresolved")
 
         return StoryNode(
             id=point.point_id,
@@ -164,11 +177,12 @@ class NovelAdapter:
             background=scene.scene_id if scene else None,
             character=character,
             next=next_node,
-            tags=point.tags + ["adapted"],
+            tags=tags,
             meta={
                 "source_section": point.section_id,
                 "source_title": point.title,
                 "beat_type": point.beat_type,
+                "dialogues": dialogues,
             },
         )
 
@@ -179,27 +193,17 @@ class NovelAdapter:
         next_node: str,
     ) -> list[dict[str, Any]]:
         choices: list[dict[str, Any]] = []
-        primary = characters[0]
+        primary = characters[0] if characters else None
         secondary = characters[1] if len(characters) > 1 else None
 
-        choices.append(
-            {
-                "text": f"继续倾听{primary.name}的解释",
-                "next": next_node,
-                "effects": {
-                    "route_point": 1,
-                    "flag": f"route_{primary.character_id}",
-                },
-            }
-        )
-        if secondary:
+        if primary:
             choices.append(
                 {
-                    "text": f"留意{secondary.name}给出的线索",
+                    "text": f"继续倾听{primary.name}的解释",
                     "next": next_node,
                     "effects": {
                         "route_point": 1,
-                        "flag": f"route_{secondary.character_id}",
+                        "flag": f"route_{primary.character_id}",
                     },
                 }
             )
@@ -209,6 +213,17 @@ class NovelAdapter:
                     "text": "先观察周围的线索",
                     "next": next_node,
                     "effects": {"route_point": 1},
+                }
+            )
+        if secondary:
+            choices.append(
+                {
+                    "text": f"留意{secondary.name}给出的线索",
+                    "next": next_node,
+                    "effects": {
+                        "route_point": 1,
+                        "flag": f"route_{secondary.character_id}",
+                    },
                 }
             )
         return choices

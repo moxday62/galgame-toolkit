@@ -889,6 +889,118 @@ def test_placeholder_story_adapter_keeps_interface() -> None:
     assert_true(payload["outline"]["title"] == "旧书店", "占位适配器应保留大纲标题")
 
 
+def test_novel_gb18030_fallback_and_source_file() -> None:
+    from galgame_toolkit.common.errors import NovelParseError  # noqa: F401
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "book.txt"
+        path.write_text("序章 开端\n四叔站在堂屋里。", encoding="gb18030")
+        document = NovelParser().parse_file(path)
+        assert_true(document.source_file == str(path), "parse_file 应回填来源文件路径")
+        assert_true("四叔" in document.all_text(), "GB18030 回退解码应读出中文")
+        assert_true(document.sections[0].source_file == str(path), "章节应回填来源文件")
+
+
+def test_novel_missing_file_empty_and_decode_error() -> None:
+    from galgame_toolkit.common.errors import NovelParseError
+
+    missing = Path(tempfile.gettempdir()) / "no_such_novel_xyz.txt"
+    try:
+        NovelParser().parse_file(missing)
+        assert_true(False, "缺文件应抛 NovelParseError")
+    except NovelParseError:
+        pass
+
+    try:
+        NovelParser().parse_text("   \n")
+        assert_true(False, "空文档应抛 NovelParseError")
+    except NovelParseError:
+        pass
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "empty.txt"
+        path.write_bytes(b"")
+        try:
+            NovelParser().parse_file(path)
+            assert_true(False, "空文件应抛 NovelParseError")
+        except NovelParseError:
+            pass
+
+
+def test_novel_variant_chapter_titles_recognized() -> None:
+    novel_text = """
+楔子
+山村的夜很静。
+卷一 重逢
+少年推开了门。
+1、初遇
+她在街角停下。
+# 尾声
+故事暂时告一段落。
+"""
+    document = NovelParser().parse_text(novel_text, "变体标题")
+    titles = [section.title for section in document.sections]
+    assert_true(len(document.sections) == 4, f"应识别四种变体标题，实际 {titles}")
+    assert_true(any("楔子" in title for title in titles), "应识别楔子标题")
+    assert_true(any("卷一" in title for title in titles), "应识别卷一标题")
+    assert_true(any("初遇" in title for title in titles), "应识别数字编号标题")
+    assert_true(any("尾声" in title for title in titles), "应识别 markdown 尾声标题")
+
+
+def test_novel_dialogue_attribution_first_speaker() -> None:
+    novel_text = """
+第一章 归乡
+四叔听见脚步声，高声说：“你又来了。”
+“我这回是来告别的。”
+"""
+    document = NovelParser().parse_text(novel_text, "归乡")
+    OutlineBuilder().build(document)
+    speakers = [dialogue.speaker for dialogue in document.sections[0].dialogues]
+    assert_true(len(speakers) == 2, f"应切出两行台词: {speakers}")
+    assert_true(speakers[0] == "四叔", f"称谓在前的台词应归属四叔: {speakers}")
+    assert_true(speakers[1] in ("", "四叔"), "第二行无明确称谓时留空或就近归属，不应伪造新角色")
+
+
+def test_novel_characters_drop_narrative_phrases() -> None:
+    novel_text = """
+第一章 寒暄之后
+她先这样问，四叔且走而且高声地说：“下雪了。”
+“是的。”四婶应道。
+"""
+    document = NovelParser().parse_text(novel_text, "寒暄")
+    outline = OutlineBuilder().build(document)
+    names = [character.name for character in outline.characters]
+    assert_true(all("之后" not in name and "地" not in name for name in names), f"角色名不应粘连状语: {names}")
+    assert_true("大家" not in names, "代词群体不应作为角色")
+
+
+def test_novel_import_report_has_stats() -> None:
+    from galgame_toolkit.toolbox.analysis import adapt_novel_to_script
+
+    novel_text = """
+第一章 来客
+四叔说：“请进。”
+"""
+    response = adapt_novel_to_script(text=novel_text, title="来客")
+    report = response["report"]
+    for key in ("character_count", "characters", "dialogue_lines", "attributed_lines", "unresolved_lines", "nodes"):
+        assert_true(key in report, f"质量报告应包含 {key}")
+    assert_true(report["dialogue_lines"] == 1, "应统计到一行台词")
+    assert_true(report["attributed_lines"] == 1, "归属台词应计入归属数")
+
+
+def test_cli_novel_import_command_writes_script() -> None:
+    from galgame_toolkit.cli import run as cli_run
+
+    with tempfile.TemporaryDirectory() as tmp:
+        src = Path(tmp) / "book.txt"
+        src.write_text("第一章 开端\n四叔说：“请坐。”\n", encoding="utf-8")
+        out_dir = Path(tmp) / "out"
+        exit_code = cli_run(["novel-import", str(src), "--out", str(out_dir), "--title", "开端"])
+        assert_true(exit_code == 0, f"novel-import 应退出 0，实际 {exit_code}")
+        assert_true((out_dir / "adapted.json").exists(), "目录输出应生成 adapted.json")
+
+
 def test_render_loop_collects_scene_without_window() -> None:
     engine = GalGameEngine(build_script())
     engine.jump("end")
@@ -4608,6 +4720,13 @@ def main() -> None:
         test_novel_adapter_builds_runnable_script,
         test_novel_adapter_emits_art_requests_and_quiz_structure,
         test_placeholder_story_adapter_keeps_interface,
+        test_novel_gb18030_fallback_and_source_file,
+        test_novel_missing_file_empty_and_decode_error,
+        test_novel_variant_chapter_titles_recognized,
+        test_novel_dialogue_attribution_first_speaker,
+        test_novel_characters_drop_narrative_phrases,
+        test_novel_import_report_has_stats,
+        test_cli_novel_import_command_writes_script,
         test_render_loop_collects_scene_without_window,
         test_dialogue_box_scene_maps_settings_assets,
         test_text_layout_wraps_by_chars_and_computes_height,
