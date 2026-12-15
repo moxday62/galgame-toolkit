@@ -3887,6 +3887,113 @@ def test_service_reexports_analysis_pure_tools() -> None:
         assert_true(hasattr(service, name), f"service 应再导出纯工具 {name}")
 
 
+def test_catalog_external_tool_registration() -> None:
+    from galgame_toolkit.toolbox import catalog
+
+    entry = catalog.ToolEntry(
+        tool_id="external.hello",
+        group="story",
+        label="外部工具",
+        python_call="hello(script)",
+        cli_command=None,
+        inputs=["StoryScript"],
+        outputs=["dict"],
+        shared_pipeline="script-pipeline",
+        description="外部登记示例",
+    )
+    catalog.register_tool(entry)
+    try:
+        hit = catalog.get_tool("external.hello")
+        assert_true(hit is not None and hit.python_call == "hello(script)", "外部条目应可检索")
+        assert_true(
+            any(e.tool_id == "external.hello" for e in catalog.find_tools_by_input("StoryScript")),
+            "按入参类型应能查到外部工具",
+        )
+        catalog.register_tool(
+            catalog.ToolEntry(
+                tool_id="external.hello",
+                group="story",
+                label="覆盖",
+                python_call="y()",
+                cli_command=None,
+                inputs=[],
+                outputs=["dict"],
+                shared_pipeline="script-pipeline",
+                description="同 ID 覆盖",
+            )
+        )
+        assert_true(catalog.get_tool("external.hello").python_call == "y()", "同 ID 外部条目应覆盖")
+    finally:
+        catalog.clear_registered_tools()
+    assert_true(catalog.get_tool("external.hello") is None, "清空后外部条目应移除")
+
+
+def test_catalog_wiring_queries() -> None:
+    from galgame_toolkit.toolbox import catalog
+
+    downstream = catalog.find_tools_by_input("StoryScript")
+    assert_true(any(e.tool_id == "story.validate" for e in downstream), "吃 StoryScript 的下游应含校验")
+    producers = catalog.find_tools_by_output("StoryScript")
+    assert_true(any(e.tool_id == "story.load" for e in producers), "产出 StoryScript 的应含加载")
+
+    pipelines = catalog.tools_by_tag("pipeline")
+    pipeline_ids = {e.tool_id for e in pipelines}
+    assert_true(
+        {"story.review_script", "assets.review_resources", "adapter.adapt_novel_to_script"} <= pipeline_ids,
+        "标签应检索到三条预置流水线",
+    )
+    successors = catalog.find_successors("story.load")
+    assert_true(any(e.tool_id == "story.validate" for e in successors), "加载之后可接校验")
+
+
+def test_preset_pipelines_run_pure_data() -> None:
+    from galgame_toolkit.toolbox import analysis
+
+    root = Path(__file__).parent.parent
+    review = analysis.review_script(root / "examples" / "scripts" / "prologue.json")
+    for key in ("validation", "analysis", "overview", "conditions", "variables", "resources"):
+        assert_true(key in review, f"评审结果应含 {key}")
+
+    resource_review = analysis.review_resources(root / "examples" / "manifest.json")
+    for key in ("describe", "art_specs", "probe"):
+        assert_true(key in resource_review, f"资源评审应含 {key}")
+
+    adapted = analysis.adapt_novel_to_script(
+        text="第一章 相遇。\n少女在校门等候。\n\n第二章 线索。\n少年把书递过来。",
+        title="测试",
+    )
+    assert_true("result" in adapted and adapted["export_path"] is None, "改编应返回结果且未导出")
+
+
+def test_toolkit_settings_roundtrip_and_validate() -> None:
+    from galgame_toolkit.toolbox import ToolkitSettings
+
+    settings = ToolkitSettings()
+    assert_true(settings.validate() == [], "默认配置应合法")
+
+    restored = ToolkitSettings.from_dict({**settings.to_dict(), "custom_knob": 3})
+    assert_true(restored.extra.get("custom_knob") == 3, "未知键应进 extra")
+    assert_true(restored.get("custom_knob") == 3, "get 应回落 extra")
+
+    bad = ToolkitSettings(default_backend="unknown", width=-1)
+    assert_true(len(bad.validate()) >= 2, "非法后端与负宽高应报错")
+
+
+def test_generator_backend_reads_settings_fallback() -> None:
+    from galgame_toolkit.toolbox import ToolkitSettings, service
+
+    settings = ToolkitSettings(
+        comfyui_base_url="http://127.0.0.1:9999",
+        engine_kind="pixelcore",
+        engine_endpoint="http://eng.local",
+    )
+    procedural = service.create_generator_backend("procedural", settings=settings)
+    assert_true(getattr(procedural, "engine_kind", None) == "pixelcore", "procedural 后端应回落 settings 的 engine_kind")
+
+    comfy = service.create_generator_backend("comfyui", settings=settings)
+    assert_true(getattr(comfy, "base_url", None) == "http://127.0.0.1:9999", "ComfyUI 后端应回落 settings 端点")
+
+
 def test_probe_module_does_not_bind_rig_at_import() -> None:
     import inspect
 
@@ -4444,6 +4551,11 @@ def main() -> None:
         test_backend_contracts_are_abstract,
         test_character_registry_allows_register_factory,
         test_service_reexports_analysis_pure_tools,
+        test_catalog_external_tool_registration,
+        test_catalog_wiring_queries,
+        test_preset_pipelines_run_pure_data,
+        test_toolkit_settings_roundtrip_and_validate,
+        test_generator_backend_reads_settings_fallback,
         test_probe_module_does_not_bind_rig_at_import,
         test_rig_package_lazy_exports_resolve,
         test_rig_package_does_not_eager_import_submodules,

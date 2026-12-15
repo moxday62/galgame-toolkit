@@ -16,6 +16,7 @@ from typing import Any
 # 纯数据工具再导出（零引擎/零后端进程依赖）。
 from .analysis import (  # noqa: F401  再导出兼容既有路径
     adapt_novel,
+    adapt_novel_to_script,
     analyze_conditions,
     analyze_script,
     analyze_variable_usage,
@@ -34,6 +35,8 @@ from .analysis import (  # noqa: F401  再导出兼容既有路径
     parse_novel_text,
     probe_resources,
     pixelize_asset,
+    review_resources,
+    review_script,
     validate_script,
     vision_model_adapter_summary,
 )
@@ -72,6 +75,7 @@ from ..rig.asset_pipeline import (
 )
 from ..rig.extract import PartExtractSpec, RigExtractConfig, extract_project, save_rig_manifest
 from ..rig.repository import RigProjectRepository
+from .settings import ToolkitSettings
 
 
 # ---------- 角色绑定工程 ----------
@@ -323,22 +327,28 @@ def list_matting_backends() -> list[dict[str, Any]]:
 
 def create_generator_backend(
     backend_key: str = "null",
-    base_url: str = "http://127.0.0.1:8188",
+    base_url: str | None = None,
     checkpoint: str | None = None,
     endpoint: str | None = None,
     api_key: str | None = None,
     model: str | None = None,
     engine_endpoint: str | None = None,
-    engine_kind: str = "generic",
+    engine_kind: str | None = None,
     adapter: Any = None,
+    settings: ToolkitSettings | None = None,
 ) -> ImageGeneratorBackend:
     """按 key 创建绘图后端；未知后端回退占位后端。
 
     支持 ``comfyui``（本机工作流）、``nano_banana``（在线 Gemini 图像模型）、
     ``procedural``（程序化/Web 渲染，经适配器对接外部引擎，未接入时降级占位）；
     其余或未接入时返回空后端。
+
+    显式参数优先；未传的端点/引擎适配位回落到 ``settings``（适配窗口）。
     """
 
+    base_url = base_url or (settings.comfyui_base_url if settings else "http://127.0.0.1:8188")
+    engine_endpoint = engine_endpoint or (settings.engine_endpoint if settings else None)
+    engine_kind = engine_kind or (settings.engine_kind if settings else "generic")
     if backend_key == "comfyui":
         return ComfyUIGeneratorBackend(base_url=base_url, checkpoint=checkpoint)
     if backend_key == "nano_banana":

@@ -219,3 +219,74 @@ def vision_model_adapter_summary() -> dict[str, list[dict[str, Any]]]:
     """按来源汇总视觉模型/插件适配项。"""
 
     return vision_adapter_summary()
+
+
+# ---------- 预置流水线（现成配套组合，仍为纯数据、零后端进程） ----------
+
+def review_script(
+    path: str | Path,
+    start_node: str | None = None,
+    resources_path: str | Path | None = None,
+    include_unused: bool = True,
+) -> dict[str, Any]:
+    """一条龙静态评审剧情脚本：加载 → 校验 → 结构分析 → 概览 → 条件/变量/资源报告。
+
+    ``resources_path`` 传入 Manifest 时追加脚本与资源包一致性检查；不传则跳过。
+    返回各步产物字典，便于上层挑用，不必按固定顺序重复解析脚本。
+    """
+
+    script = load_script(path)
+    report: dict[str, Any] = {
+        "script": script,
+        "validation": validate_script(script),
+        "analysis": analyze_script(script, start_node=start_node),
+        "overview": overview_script(script, start_node=start_node),
+        "conditions": analyze_conditions(script),
+        "variables": analyze_variable_usage(script),
+        "resources": collect_script_resources(script),
+    }
+    if resources_path is not None:
+        bundle = load_resources(resources_path)
+        report["resources_bundle"] = bundle
+        report["consistency"] = check_resource_consistency(
+            script, bundle, include_unused=include_unused
+        )
+    return report
+
+
+def review_resources(manifest_path: str | Path) -> dict[str, Any]:
+    """一条龙评审资源包：加载 → 登记描述 → 美术规格 → 本地素材探测。"""
+
+    bundle = load_resources(manifest_path)
+    return {
+        "bundle": bundle,
+        "describe": describe_resources(bundle),
+        "art_specs": export_art_specs(bundle),
+        "probe": probe_resources(bundle),
+    }
+
+
+def adapt_novel_to_script(
+    text: str | None = None,
+    file_path: str | Path | None = None,
+    title: str = "未命名小说",
+    output_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """一条龙把小说改编成脚本：解析 → 大纲/改编 → 可选导出 JSON。
+
+    ``text`` 与 ``file_path`` 二选一；传 ``output_path`` 时把改编脚本落盘。
+    返回 ``document``、``result``（AdaptResult）与可选 ``export_path``。
+    """
+
+    if file_path is not None:
+        document = parse_novel_file(file_path)
+    elif text is not None:
+        document = parse_novel_text(text, title=title)
+    else:
+        raise ValueError("adapt_novel_to_script 需要传入 text 或 file_path")
+
+    result = adapt_novel(document)
+    response: dict[str, Any] = {"document": document, "result": result, "export_path": None}
+    if output_path is not None:
+        response["export_path"] = export_adapted_script(result, output_path)
+    return response

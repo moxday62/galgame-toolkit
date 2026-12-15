@@ -12,6 +12,7 @@ from typing import Any
 
 from .analysis import (  # noqa: F401  纯数据工具公开导出
     adapt_novel,
+    adapt_novel_to_script,
     analyze_conditions,
     analyze_script,
     analyze_variable_usage,
@@ -30,10 +31,26 @@ from .analysis import (  # noqa: F401  纯数据工具公开导出
     parse_novel_text,
     probe_resources,
     pixelize_asset,
+    review_resources,
+    review_script,
     validate_script,
     vision_model_adapter_summary,
 )
-from .catalog import ToolEntry, get_tool, list_tools, shared_pipeline, tool_catalog
+from .catalog import (  # noqa: F401  目录契约与外部注册/接线查询
+    ToolEntry,
+    clear_registered_tools,
+    find_successors,
+    find_tools_by_input,
+    find_tools_by_output,
+    get_tool,
+    list_tools,
+    register_tool,
+    register_tools,
+    shared_pipeline,
+    tool_catalog,
+    tools_by_tag,
+)
+from .settings import ToolkitSettings
 
 # 装配/后端门面符号：名字 -> service 模块属性，首次访问才加载。
 _LAZY_SERVICE: dict[str, str] = {
@@ -77,7 +94,10 @@ __all__ = [
     "parse_novel_text",
     "parse_novel_file",
     "adapt_novel",
+    "adapt_novel_to_script",
     "export_adapted_script",
+    "review_script",
+    "review_resources",
     "list_vision_model_adapters",
     "get_vision_model_adapter",
     "vision_model_adapter_summary",
@@ -101,12 +121,21 @@ __all__ = [
     "generator_backend_summary",
     "generate_artwork",
     "probe_comfyui_generator",
-    # 目录契约
+    # 目录契约与外部注册/接线查询
     "ToolEntry",
     "tool_catalog",
     "list_tools",
     "get_tool",
     "shared_pipeline",
+    "register_tool",
+    "register_tools",
+    "clear_registered_tools",
+    "find_tools_by_input",
+    "find_tools_by_output",
+    "tools_by_tag",
+    "find_successors",
+    # 适配窗口配置
+    "ToolkitSettings",
 ]
 
 

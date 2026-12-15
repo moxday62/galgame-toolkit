@@ -45,6 +45,21 @@
 1. ~~可选：抽象渲染/场景接口，便于接入 Web/Godot/Unity 后端~~（0.15.13 已落地为 `SceneSource` / `SceneBuilder` 协议；真实跨引擎后端接入仍属后续专项）。
 2. 复核 `assets/` 与 `rig/` 之间的兄弟层引用：probe 已方法内惰性加载，rig 包级已惰性导出，方向合规（L1 平级纯解析），无需下沉。
 
+## 本轮落地结果（0.15.18）
+
+**改动**
+- 积木化与外部扩展：`catalog.py` 增加外部条目注册表 `register_tool` / `register_tools` / `clear_registered_tools`，内置与外部条目合并查询；`ToolEntry` 补 `tags` 标签与可选 `callable` 函数对象（不进序列化）。接线查询：`find_tools_by_input` / `find_tools_by_output` / `tools_by_tag` / `find_successors`，按类型与标签检索可组装的上下游。
+- 现成配套流水线：`analysis.py` 补 `review_script`（脚本静态评审一条龙）、`review_resources`（资源包评审一条龙）、`adapt_novel_to_script`（小说改编脚本、可选导出），仍为纯数据、零后端进程；`service.py` 再导出；catalog 登记三条带 `pipeline` 标签的预置工作流条目。
+- 可调参数适配窗口：新增 `toolbox/settings.py` 的 `ToolkitSettings` dataclass（后端选择、ComfyUI 端点、在线/人工降级开关、默认画幅/步数/CFG/采样器、色板预算、程序化引擎适配位、自由 `extra` 扩展位），支持 `to_dict` / `from_dict` / `validate` / `get`；绘图后端工厂可选接收 `settings`，显式参数优先、端点/引擎位回落窗口。
+
+**自测**
+- 全量回归 **205 项通过、0 失败、0 跳过**；`compileall` 干净；分层扫描无新增 L1/L0→L2 反向边（唯一 L0→L2 仍为 `common/plugin.py -> engine` 的 TYPE_CHECKING 样板）。
+- 新增用例：外部工具登记/覆盖/清空、按入参类型与标签检索、加载→校验上下游接线、三条预置流水线纯数据跑通、settings 往返与未知键进 extra、非法取值校验、后端工厂回落 settings。
+
+**自评**
+- 已达成：单块工具可按类型被上层模型自行组装，外部自写工具可登记进目录、自写后端可继承替换并工厂注入；同时保留三条现成配套流水线；难解耦/按环境调参的部分收拢到 `ToolkitSettings` 窗口，不改库内代码。
+- 未达成（本轮范围外）：外部适配器与 `StoryAdapter` 抽象尚未打通为可注入构造；`find_successors` 按类型名相等匹配，未做子类型/别名归一；拆独立 wheel 与按依赖级别落包仍待将来。
+
 ## 本轮落地结果（0.15.17）
 
 **改动**

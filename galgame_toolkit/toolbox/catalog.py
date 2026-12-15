@@ -100,7 +100,11 @@ def _parse_port(text: str, default_kind: str) -> PortSpec:
 
 @dataclass(frozen=True)
 class ToolEntry:
-    """单个可调用工具的目录条目。"""
+    """单个可调用工具的目录条目。
+
+    ``callable`` 为外部注册时可挂的实际函数对象（可选，不进序列化）；
+    ``tags`` 为能力标签，便于上层按关键词检索组装。
+    """
 
     tool_id: str
     group: str
@@ -114,6 +118,8 @@ class ToolEntry:
     side_effect: bool = False
     status: str = "ready"
     dependency: str = ""
+    tags: tuple[str, ...] = ()
+    callable: Any = None
 
     def __post_init__(self) -> None:
         inputs = [p if isinstance(p, PortSpec) else _parse_port(p, "param") for p in self.inputs]
@@ -124,6 +130,7 @@ class ToolEntry:
         if dependency not in VALID_DEPENDENCY_LEVELS:
             raise ValueError(f"非法依赖级别: {dependency!r}")
         object.__setattr__(self, "dependency", dependency)
+        object.__setattr__(self, "tags", tuple(self.tags))
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -139,6 +146,7 @@ class ToolEntry:
             "side_effect": self.side_effect,
             "status": self.status,
             "dependency": self.dependency,
+            "tags": list(self.tags),
         }
 
 
@@ -233,6 +241,18 @@ def _tool_entries() -> list[ToolEntry]:
             description="交叉检查脚本引用、Manifest 登记项和本地素材文件，区分未登记、未使用、文件缺失、扩展名不支持和图片无效。",
         ),
         ToolEntry(
+            tool_id="story.review_script",
+            group="story",
+            label="一条龙静态评审脚本",
+            python_call="review_script(path, start_node=None, resources_path=None, include_unused=True)",
+            cli_command=None,
+            inputs=["story_json_path", "start_node?", "resources_path?", "include_unused?"],
+            outputs=["dict"],
+            shared_pipeline="script-pipeline",
+            description="现成配套组合：加载、校验、结构分析、概览、条件/变量/资源报告一次跑完；可选接入资源包做一致性检查。",
+            tags=("pipeline", "review"),
+        ),
+        ToolEntry(
             tool_id="assets.resource_load",
             group="assets",
             label="加载资源包",
@@ -275,6 +295,18 @@ def _tool_entries() -> list[ToolEntry]:
             outputs=["AssetProbeReport"],
             shared_pipeline="asset-pipeline",
             description="检查图片/音频路径是否存在、扩展名是否支持、PNG 头是否合法。",
+        ),
+        ToolEntry(
+            tool_id="assets.review_resources",
+            group="assets",
+            label="一条龙评审资源包",
+            python_call="review_resources(manifest_path)",
+            cli_command=None,
+            inputs=["manifest_json_path"],
+            outputs=["dict"],
+            shared_pipeline="asset-pipeline",
+            description="现成配套组合：加载资源包、登记描述、美术规格、本地素材探测一次跑完。",
+            tags=("pipeline", "review"),
         ),
         ToolEntry(
             tool_id="assets.cg",
@@ -564,13 +596,67 @@ def _tool_entries() -> list[ToolEntry]:
             description="把改编结果序列化为可被引擎加载的 JSON。",
             side_effect=True,
         ),
+        ToolEntry(
+            tool_id="adapter.adapt_novel_to_script",
+            group="adapter",
+            label="一条龙改编小说为脚本",
+            python_call="adapt_novel_to_script(text=None, file_path=None, title='未命名小说', output_path=None)",
+            cli_command=None,
+            inputs=["text?", "novel_text_path?", "title?", "export_json_path?"],
+            outputs=["dict"],
+            shared_pipeline="adapter-pipeline",
+            description="现成配套组合：解析小说、生成大纲与改编脚本，可选导出 JSON；文本与文件二选一。",
+            tags=("pipeline", "adapt"),
+        ),
     ]
 
 
-def tool_catalog() -> dict[str, Any]:
-    """返回完整工具目录。"""
+# 外部注册的工具条目：第三方可把自写函数登记进机器可读目录，与内置条目合并查询。
+_EXTRA_ENTRIES: list[ToolEntry] = []
 
-    entries = [entry.to_dict() for entry in _tool_entries()]
+
+def register_tool(entry: ToolEntry) -> ToolEntry:
+    """登记一个外部工具条目；同 ``tool_id`` 覆盖此前的外部条目。"""
+
+    for index, existing in enumerate(_EXTRA_ENTRIES):
+        if existing.tool_id == entry.tool_id:
+            _EXTRA_ENTRIES[index] = entry
+            return entry
+    _EXTRA_ENTRIES.append(entry)
+    return entry
+
+
+def register_tools(entries: list[ToolEntry]) -> None:
+    """批量登记外部工具条目。"""
+
+    for entry in entries:
+        register_tool(entry)
+
+
+def clear_registered_tools() -> None:
+    """清空外部注册条目（测试与隔离场景使用）。"""
+
+    _EXTRA_ENTRIES.clear()
+
+
+def _all_entries() -> list[ToolEntry]:
+    """内置条目与外部注册条目的合并列表（内置在前，外部在后）。"""
+
+    return [*_tool_entries(), *_EXTRA_ENTRIES]
+
+
+def _type_names(ports: list[PortSpec]) -> list[str]:
+    return [p.name for p in ports if p.kind == "type"]
+
+
+def _result_names(ports: list[PortSpec]) -> list[str]:
+    return [p.name for p in ports if p.kind == "result"]
+
+
+def tool_catalog() -> dict[str, Any]:
+    """返回完整工具目录（内置 + 外部注册）。"""
+
+    entries = [entry.to_dict() for entry in _all_entries()]
     groups: dict[str, list[str]] = {}
     pipelines: dict[str, list[str]] = {}
     cli_map: dict[str, str] = {}
@@ -592,19 +678,21 @@ def tool_catalog() -> dict[str, Any]:
     }
 
 
-def list_tools(group: str | None = None) -> list[dict[str, Any]]:
-    """按分组列出工具条目。"""
+def list_tools(group: str | None = None, dependency: str | None = None) -> list[dict[str, Any]]:
+    """按分组与依赖级别列出工具条目。"""
 
-    entries = _tool_entries()
-    if group is None:
-        return [entry.to_dict() for entry in entries]
-    return [entry.to_dict() for entry in entries if entry.group == group]
+    entries = _all_entries()
+    if group is not None:
+        entries = [entry for entry in entries if entry.group == group]
+    if dependency is not None:
+        entries = [entry for entry in entries if entry.dependency == dependency]
+    return [entry.to_dict() for entry in entries]
 
 
 def get_tool(tool_id: str) -> ToolEntry | None:
-    """按工具 ID 查询条目。"""
+    """按工具 ID 查询条目（内置优先，其次外部注册）。"""
 
-    for entry in _tool_entries():
+    for entry in _all_entries():
         if entry.tool_id == tool_id:
             return entry
     return None
@@ -615,3 +703,37 @@ def shared_pipeline(tool_id: str) -> str | None:
 
     entry = get_tool(tool_id)
     return entry.shared_pipeline if entry else None
+
+
+def find_tools_by_input(type_name: str) -> list[ToolEntry]:
+    """找出接收某类型领域对象作为入参的工具（接线：上游产物可喂给它们）。"""
+
+    return [entry for entry in _all_entries() if type_name in _type_names(entry.inputs)]
+
+
+def find_tools_by_output(type_name: str) -> list[ToolEntry]:
+    """找出产出某类型结果对象的工具（接线：要得到该产物可选这些工具）。"""
+
+    return [entry for entry in _all_entries() if type_name in _result_names(entry.outputs)]
+
+
+def tools_by_tag(tag: str) -> list[ToolEntry]:
+    """按能力标签检索工具。"""
+
+    return [entry for entry in _all_entries() if tag in entry.tags]
+
+
+def find_successors(tool_id: str) -> list[ToolEntry]:
+    """找出可接在该工具之后的下游工具：下游类型入参能匹配该工具任一结果类型。"""
+
+    source = get_tool(tool_id)
+    if source is None:
+        return []
+    produced = set(_result_names(source.outputs))
+    successors: list[ToolEntry] = []
+    for entry in _all_entries():
+        if entry.tool_id == tool_id:
+            continue
+        if produced & set(_type_names(entry.inputs)):
+            successors.append(entry)
+    return successors
