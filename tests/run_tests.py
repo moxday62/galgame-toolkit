@@ -5776,6 +5776,84 @@ def test_mcp_server_degrades_without_sdk() -> None:
             raised = True
         assert_true(raised, "未装 SDK 应抛 MCPDependencyError 降级")
 
+def test_sfx_demo_wav_is_valid_pcm() -> None:
+    import wave
+    from galgame_toolkit.toolbox import synthesize_demo_sfx
+
+    with tempfile.TemporaryDirectory() as directory:
+        out = Path(directory) / 'demo.wav'
+        result = synthesize_demo_sfx(out)
+        assert_true(result.success, 'demo 合成应落盘成功')
+        assert_true(8.0 <= result.duration <= 16.0, f'demo 时长应在 8~16 秒: {result.duration}')
+        with wave.open(str(out), 'rb') as wav:
+            assert_true(wav.getnchannels() == 1, '应为单声道')
+            assert_true(wav.getsampwidth() == 2, '应为 16-bit PCM')
+            assert_true(wav.getframerate() == 44100, '采样率应为 44100')
+            frames = wav.getnframes()
+        assert_true(result.sample_count == frames, '采样数应与 WAV 帧一致')
+
+
+def test_sfx_custom_spec_renders_in_range() -> None:
+    import struct
+    import wave
+    from galgame_toolkit.toolbox import synthesize_sfx
+
+    spec = {
+        'master_volume': 0.7,
+        'notes': [
+            {'start': 0.0, 'duration': 0.15, 'waveform': 'sine', 'freq': 440.0, 'volume': 0.6},
+            {'start': 0.2, 'duration': 0.1, 'waveform': 'noise', 'freq': 1000.0, 'volume': 0.4, 'seed': 7},
+        ],
+    }
+    with tempfile.TemporaryDirectory() as directory:
+        out = Path(directory) / 'se.wav'
+        result = synthesize_sfx(spec, out)
+        assert_true(result.success, '自定义规格应落盘成功')
+        with wave.open(str(out), 'rb') as wav:
+            raw = wav.readframes(wav.getnframes())
+        samples = struct.unpack('<%dh' % (len(raw) // 2), raw)
+        assert_true(all(-32768 <= s <= 32767 for s in samples), '样本应在 16-bit 范围内')
+        assert_true(max(abs(s) for s in samples) > 0, '合成样本不应全为静音')
+
+
+def test_sfx_invalid_spec_fails_plainly() -> None:
+    from galgame_toolkit.toolbox import synthesize_sfx
+
+    bad_specs = [
+        {'notes': [{'duration': 0.1, 'waveform': 'triangle', 'freq': 440.0, 'volume': 1.2}]},
+        {'notes': [{'duration': -0.1, 'waveform': 'sine', 'freq': 440.0}]},
+        {'notes': [{'duration': 0.1, 'waveform': 'buzz', 'freq': 440.0}]}
+    ]
+    with tempfile.TemporaryDirectory() as directory:
+        for i, spec in enumerate(bad_specs):
+            out = Path(directory) / f'bad_{i}.wav'
+            result = synthesize_sfx(spec, out)
+            assert_true(not result.success, '非法规格不应产出文件')
+            assert_true(bool(result.warnings), '非法规格应带警告')
+            assert_true(not out.exists(), '不应落盘失败产物')
+
+
+def test_sfx_noise_seed_deterministic() -> None:
+    from galgame_toolkit.assets.sfx import SfxClip, SfxNote
+
+    note = SfxNote(start=0.0, duration=0.1, waveform='noise', freq=1000.0, volume=0.5, seed=42)
+    first = SfxClip([note]).render()
+    second = SfxClip([SfxNote(**note.to_dict())]).render()
+    assert_true(first == second, '相同 seed 的噪声样本应可复现')
+
+
+def test_catalog_registers_sfx_tools() -> None:
+    from galgame_toolkit.toolbox import catalog
+
+    ids = {entry.tool_id for entry in catalog._all_entries()}
+    assert_true('assets.synthesize_se' in ids, '目录应登记自定义合成条目')
+    assert_true('assets.synthesize_demo' in ids, '目录应登记 demo 合成条目')
+    for tool_id in ('assets.synthesize_se', 'assets.synthesize_demo'):
+        entry = catalog.get_tool(tool_id)
+        assert_true(entry.dependency == 'pure-data', '合成工具应为纯数据')
+        assert_true(entry.outputs[0].name == 'SfxResult', '出参应为 SfxResult')
+        assert_true(entry.side_effect, '合成落盘 WAV 应标记有副作用')
+
 def test_catalog_registers_new_draft_and_vision_tools() -> None:
     import galgame_toolkit.toolbox as toolbox
     from galgame_toolkit.toolbox import catalog
@@ -6669,6 +6747,11 @@ def main() -> None:
         test_mcp_dispatch_pure_data_tool,
         test_mcp_unknown_tool_raises,
         test_mcp_server_degrades_without_sdk,
+        test_sfx_demo_wav_is_valid_pcm,
+        test_sfx_custom_spec_renders_in_range,
+        test_sfx_invalid_spec_fails_plainly,
+        test_sfx_noise_seed_deterministic,
+        test_catalog_registers_sfx_tools,
         test_preset_pipelines_run_pure_data,
         test_toolkit_settings_roundtrip_and_validate,
         test_generator_backend_reads_settings_fallback,

@@ -21,7 +21,8 @@ from ..assets.art.vision_adapters import (
     vision_adapter_summary,
 )
 from ..assets.manifest import load_manifest
-from ..assets.probe import AssetProbe, AssetProbeReport
+from ..assets.probe import AssetProbe, AssetProbeReport, create_minimal_png
+from ..assets.sfx import DEFAULT_SAMPLE_RATE, SfxClip, SfxResult, build_demo_clip
 from ..assets.registry import ResourceBundle
 from ..core.story import StoryScript
 from ..script_tools.analyzer import ScriptAnalysis, ScriptAnalyzer
@@ -273,6 +274,38 @@ def pixelize_asset(
         keep_aspect=keep_aspect,
         palette=palette,
     )
+
+
+def synthesize_sfx(
+    spec: dict[str, Any] | SfxClip,
+    output_path: str | Path,
+    sample_rate: int = DEFAULT_SAMPLE_RATE,
+) -> SfxResult:
+    """程序化合成短音效（SE）并落盘为单声道 16-bit PCM WAV。
+
+    ``spec`` 可为合成规格字典（``{"notes": [...], "master_volume": ...}``）或现成
+    SfxClip；纯本地波形 / 包络 / 滑音 / 噪声混合，不做实时播放、不做 BGM 编曲与语音。
+    规格非法或目录不可写时返回带警告的失败结果，不伪装成功。
+    """
+
+    try:
+        clip = spec if isinstance(spec, SfxClip) else SfxClip.from_dict(spec)
+        clip.sample_rate = sample_rate
+        return clip.write_wav(output_path)
+    except (ValueError, TypeError) as exc:
+        return SfxResult(
+            sample_rate=sample_rate,
+            warnings=[f"合成规格非法: {exc}"],
+        )
+
+
+def synthesize_demo_sfx(
+    output_path: str | Path,
+    sample_rate: int = DEFAULT_SAMPLE_RATE,
+) -> SfxResult:
+    """生成内置演示编排（约 12 秒）的合成音效样本 WAV。"""
+
+    return build_demo_clip(sample_rate=sample_rate).write_wav(output_path)
 
 
 def list_vision_model_adapters() -> list[dict[str, Any]]:

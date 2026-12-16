@@ -74,6 +74,12 @@
       "kind": "bgm",
       "loop": true,
       "volume": 1.0
+    },
+    "sfx_demo_se": {
+      "path": "audio/sfx_demo.wav",
+      "kind": "se",
+      "loop": false,
+      "volume": 0.8
     }
   }
 }

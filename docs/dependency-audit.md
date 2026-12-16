@@ -45,6 +45,24 @@
 1. ~~可选：抽象渲染/场景接口，便于接入 Web/Godot/Unity 后端~~（0.15.13 已落地为 `SceneSource` / `SceneBuilder` 协议；真实跨引擎后端接入仍属后续专项）。
 2. 复核 `assets/` 与 `rig/` 之间的兄弟层引用：probe 已方法内惰性加载，rig 包级已惰性导出，方向合规（L1 平级纯解析），无需下沉。
 
+## 本轮落地结果（0.15.43）
+
+**改动**
+
+- 新增程序化短音效（SE）合成包 ``assets/sfx/``：纯标准库波形（sine / square / sawtooth / triangle / noise）、频率滑音、起音 / 释放包络、谐波叠加、可复现噪声，混合为单声道 16-bit PCM WAV 落盘；``SfxNote`` / ``SfxClip`` / ``SfxResult`` 数据结构。
+- 门面 ``synthesize_sfx``（规格字典或现成 Clip 合成）与 ``synthesize_demo_sfx``（内置约 12 秒演示编排）；目录登记 ``assets.synthesize_se`` / ``assets.synthesize_demo``（pure-data、有副作用、SfxResult 出参）；CLI ``sfx`` / ``sfx-demo``。
+- 示例 Manifest 登记合成 SE 产物；demo 样本 ``examples/assets/audio/sfx_demo.wav``（11.9 秒、28 音符）。
+
+**自测**
+
+- 全量回归 **300 项通过、0 失败、17 跳过**；新增 5 用例：demo WAV 头与时长区间、自定义规格采样范围、非法规格失败不产物、噪声 seed 可复现、目录条目登记。
+- 分层扫描 311 相对导入、79 反向 / 可疑；新增 1 条为 toolbox 门面 -> assets.sfx 的同类 L2->L1 合法方向，真反向（L0 / L1 -> L2）未增。
+
+**自评**
+
+- 已达成：SE 合成纯数据闭环离线可跑，产物可进素材包与剧本指令引用；不依赖 numpy / pygame。
+- 未达成（后续，不绑死）：实时播放后端接入；BGM 编曲 / 循环序列器、TTS；立体声 / 声像、滤波 / 混响效果；更多节奏型打击乐器。
+
 ## 本轮落地结果（0.15.42）
 
 **改动**

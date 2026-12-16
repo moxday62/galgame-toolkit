@@ -31,6 +31,8 @@ from .toolbox.analysis import (
     parse_novel_file,
     probe_resources,
     pixelize_asset,
+    synthesize_demo_sfx,
+    synthesize_sfx,
     review_script_draft,
     validate_script,
 )
@@ -204,6 +206,15 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="锁定色板十六进制色，可重复传入；不传则不做量化",
     )
+
+    sfx_parser = subparsers.add_parser("sfx", help="按规格字典程序化合成短音效 WAV")
+    sfx_parser.add_argument("spec", help="合成规格 JSON 文件路径（notes 事件列表）")
+    sfx_parser.add_argument("output", help="输出 WAV 文件路径")
+    sfx_parser.add_argument("--sample-rate", type=int, default=44100, help="采样率（Hz）")
+
+    sfx_demo_parser = subparsers.add_parser("sfx-demo", help="生成内置演示编排的合成音效样本")
+    sfx_demo_parser.add_argument("output", help="输出 WAV 文件路径")
+    sfx_demo_parser.add_argument("--sample-rate", type=int, default=44100, help="采样率（Hz）")
 
     visual_parser = subparsers.add_parser("visual-check", help="对本地图片跑离线视觉 QA（孤立像素/色数预算）")
     visual_parser.add_argument("image", help="待检查图片路径")
@@ -492,6 +503,24 @@ def run(argv: Sequence[str] | None = None) -> int:
         )
         print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
         return 0 if result.output_path is not None else 1
+
+    if args.command == "sfx":
+        spec_path = Path(args.spec)
+        if not spec_path.exists():
+            print(json.dumps(
+                {"output_path": None, "warnings": [f"规格文件不存在: {spec_path}"]},
+                ensure_ascii=False, indent=2,
+            ))
+            return 1
+        spec = json.loads(spec_path.read_text(encoding="utf-8"))
+        result = synthesize_sfx(spec, args.output, sample_rate=args.sample_rate)
+        print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+        return 0 if result.success else 1
+
+    if args.command == "sfx-demo":
+        result = synthesize_demo_sfx(args.output, sample_rate=args.sample_rate)
+        print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+        return 0 if result.success else 1
 
     if args.command == "visual-check":
         report = assess_image_quality(args.image, palette_budget=args.budget)

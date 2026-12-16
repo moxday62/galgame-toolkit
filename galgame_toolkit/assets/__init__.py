@@ -113,6 +113,11 @@ _LAZY: dict[str, tuple[str, str]] = {
     "EffectManager": ("galgame_toolkit.assets.effects", "EffectManager"),
     "CameraState": ("galgame_toolkit.assets.effects", "CameraState"),
     "AudioManager": ("galgame_toolkit.assets.audio", "AudioManager"),
+    # 程序化合成音效（SE，纯标准库）
+    "SfxNote": ("galgame_toolkit.assets.sfx", "SfxNote"),
+    "SfxClip": ("galgame_toolkit.assets.sfx", "SfxClip"),
+    "SfxResult": ("galgame_toolkit.assets.sfx", "SfxResult"),
+    "build_demo_clip": ("galgame_toolkit.assets.sfx", "build_demo_clip"),
 }
 
 __all__ = [
@@ -133,6 +138,10 @@ __all__ = [
     "EffectManager",
     "CameraState",
     "AudioManager",
+    "SfxNote",
+    "SfxClip",
+    "SfxResult",
+    "build_demo_clip",
     "CharacterArtSpec",
     "OutfitVariant",
     "PortraitVariant",
