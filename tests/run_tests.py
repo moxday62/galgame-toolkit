@@ -5736,6 +5736,7 @@ def test_catalog_registers_new_draft_and_vision_tools() -> None:
 
     expected = {
         "assets.vision_model_adapter",
+        "assets.pixelize",
         "assets.vision_model_summary",
         "assets.assess_image_quality",
         "adapter.script_draft",
@@ -5751,6 +5752,12 @@ def test_catalog_registers_new_draft_and_vision_tools() -> None:
         vision.python_call == "list_vision_model_adapters()",
         "vision 条目应使用门面可解析的 list_vision_model_adapters",
     )
+    pixelize = catalog.get_tool("assets.pixelize")
+    assert_true(pixelize is not None, "pixelize 条目应存在")
+    assert_true(pixelize.cli_command == "pixelize", "pixelize 应映射 CLI pixelize 命令")
+    assert_true(pixelize.dependency == "pure-data", "像素化后处理应为纯本地工具")
+    assert_true(pixelize.outputs[0].name == "PixelizeResult", "pixelize 产物应为 PixelizeResult")
+    assert_true(pixelize.side_effect, "pixelize 落盘 PNG 应标记有副作用")
 
     empty = [
         (entry.tool_id, port.name)

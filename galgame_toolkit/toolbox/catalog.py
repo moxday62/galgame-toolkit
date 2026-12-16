@@ -86,6 +86,14 @@ _PARAM_DESCRIPTIONS: dict[str, str] = {
     "allow_online": "是否允许在线后端",
     "allow_manual": "是否允许人工蒙版途径",
     "palette_budget": "调色板色数预算",
+    "source": "源图本地路径",
+    "destination": "输出 PNG 文件路径",
+    "size": "输出最长边尺寸（像素）",
+    "crop_bottom": "按比例裁掉底部一条（去水印条）",
+    "white_bg": "是否把接近纯白的背景渐隐成透明",
+    "threshold": "白底渐隐阈值，越高越保守",
+    "keep_aspect": "是否保持原图宽高比，否则压到正方形",
+    "palette": "锁定色板十六进制色列表；不传则不做量化",
 }
 
 # 领域对象 / 报告端口的中文说明：type 入参与 result 出参同名共用。
@@ -116,6 +124,7 @@ _OBJECT_DESCRIPTIONS: dict[str, str] = {
     "ScriptDraft": "格式化剧本草稿（章节 + 有序结构化行，供审查）",
     "ReviewPass": "剧本审查记录（逐行状态 / 意见 / 改判建议）",
     "CheckReport": "离线视觉 QA 报告（孤立像素 / 色数预算）",
+    "PixelizeResult": "像素化后处理结果（输出路径 / 尺寸 / 透明背景 / 色板数 / 警告）",
     "Path": "导出文件路径",
     "dict": "通用字典结果",
     "dict[str, list[dict]]": "按类别分组的适配项字典",
@@ -500,6 +509,19 @@ def _tool_entries() -> list[ToolEntry]:
             outputs=["CheckReport"],
             shared_pipeline="asset-pipeline",
             description="纯本地度量孤立像素占比与调色板色数预算；素材缺失时返回未通过报告，不抛异常。",
+        ),
+        ToolEntry(
+            tool_id="assets.pixelize",
+            group="assets",
+            label="素材像素化后处理",
+            python_call="pixelize_asset(source, destination, size, crop_bottom=0.0, white_bg=False, threshold=243, keep_aspect=False, palette=None)",
+            cli_command="pixelize",
+            inputs=["source", "destination", "size?", "crop_bottom?", "white_bg?", "threshold?", "keep_aspect?", "palette?"],
+            outputs=["PixelizeResult"],
+            shared_pipeline="asset-pipeline",
+            description="纯本地后处理：裁底边、BOX 降采样、白底渐隐、可选锁定色板量化；色板由调用方传入，库内不内置项目专属配色；源图缺失时返回带警告的失败结果，不伪装成功。",
+            side_effect=True,
+            tags=("pixelize", "offline"),
         ),
         ToolEntry(
             tool_id="assets.comfy_probe",
