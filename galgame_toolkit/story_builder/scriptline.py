@@ -33,7 +33,15 @@
         "pose": str | None,
         "outfit": str | None,
         "background": str | None,
+        "enter": bool,            # 进场上屏标记；与 character_id 对应，模型判断谁上场
+        "exit": bool,             # 退场下屏标记；与 character_id 对应，模型判断谁离场
+        "render_mode": str,       # "expression" 换表情差分（默认）/ "portrait" 换整图立绘
+        "portrait": str | None,   # 换立绘模式下的整图差分键（render_mode=portrait 时用）
     }
+
+进场 / 退场指令与划线一样按 ``character_id`` 对应到具体角色；模型想让几人同时
+在场就挂几条角色指令，渲染层按角色卡数量上屏，剧本层不预设出场人数。``position``
+由模型自填站位参数（默认回退 ``center``），不强制限定左 / 中 / 右三档。
 
 ``branch`` 字段约定（仅 ``choice`` 行使用，分支路由信息，与建模目标分离）::
 
@@ -73,6 +81,35 @@ LINE_TYPES = (
     LINE_ENVIRONMENT,
     LINE_POSE,
     LINE_CHOICE,
+)
+
+# ---------- target 指令槽位键名 ----------
+
+TARGET_CHARACTER_ID = "character_id"
+TARGET_EXPRESSION = "expression"
+TARGET_POSITION = "position"
+TARGET_POSE = "pose"
+TARGET_OUTFIT = "outfit"
+TARGET_BACKGROUND = "background"
+TARGET_ENTER = "enter"
+TARGET_EXIT = "exit"
+TARGET_RENDER_MODE = "render_mode"
+TARGET_PORTRAIT = "portrait"
+
+#: 表现模式：换表情差分（同角色换 expression）/ 换整图立绘（换 portrait 差分键）。
+RENDER_MODE_EXPRESSION = "expression"
+RENDER_MODE_PORTRAIT = "portrait"
+RENDER_MODES = (RENDER_MODE_EXPRESSION, RENDER_MODE_PORTRAIT)
+
+#: 角色 target 内可叠加到节点角色卡的键（背景除外，背景单独落节点）。
+CHARACTER_TARGET_KEYS = (
+    TARGET_CHARACTER_ID,
+    TARGET_POSITION,
+    TARGET_EXPRESSION,
+    TARGET_POSE,
+    TARGET_OUTFIT,
+    TARGET_RENDER_MODE,
+    TARGET_PORTRAIT,
 )
 
 # 内心 OS 提示词：命中倾向判为心理活动（规则粗标，模型可复核改判）。
@@ -240,6 +277,24 @@ EXAMPLE_SCRIPT_LINE: dict[str, Any] = {
     "text": "（微微一笑）",
     "parenthetical": "微微一笑",
     "target": {"character_id": "shen_qing", "expression": "smile", "position": "center"},
+    "source_section": "section_001",
+    "meta": {"fallback": False, "coarse": False},
+}
+
+#: 一条示例进场指令行：角色上屏并由模型给站位；多人在场时为每名角色各挂一条。
+EXAMPLE_ENTER_LINE: dict[str, Any] = {
+    "line_id": "section_001__003",
+    "line_type": LINE_ACTION,
+    "speaker": "沈青",
+    "text": "沈青走到画面左侧",
+    "parenthetical": "",
+    "target": {
+        "character_id": "shen_qing",
+        "enter": True,
+        "position": "left",
+        "render_mode": "expression",
+        "expression": "neutral",
+    },
     "source_section": "section_001",
     "meta": {"fallback": False, "coarse": False},
 }
