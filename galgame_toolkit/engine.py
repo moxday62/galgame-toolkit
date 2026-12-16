@@ -92,6 +92,9 @@ class GalGameEngine:
         self._plugins: list[EnginePlugin] = []
         self.max_steps = 1000
         self._step_count = 0
+        # 多组选项：有序选项组 + 当前组序号；单组脚本回退为 [node.choices]。
+        self._choice_groups: list[list[dict[str, Any]]] = []
+        self._choice_group_index = 0
         self._apply_script_initial_state()
 
     def _apply_script_initial_state(self) -> None:
@@ -128,15 +131,21 @@ class GalGameEngine:
                 return self.jump(fallback)
             raise EngineStateError(f"节点条件不满足: {node_id}")
 
-        self.rollback.push(node.id)
+        self.rollback.push(node.id, scene=self._capture_scene())
         self.router.apply_effects(node.effects_before)
         self.state.current_node = node.id
         self.current_node = node
+        self._sync_choice_groups(node)
 
         if node.background:
             self.background.set(node.background)
 
         self._apply_node_cg(node)
+
+        # 退场指令：登记在 meta.exit_characters 的角色先下屏，再上本段角色卡；
+        # 同一节点既退场又上场时，上场角色卡优先。
+        for exit_id in node.meta.get("exit_characters", []) or []:
+            self.characters.exit(exit_id)
 
         if node.character:
             self.characters.show(**node.character)
@@ -187,7 +196,7 @@ class GalGameEngine:
         return frame
 
     def choose(self, choice_index: int) -> Frame:
-        if not self.current_node or not self.current_node.choices:
+        if not self.current_node or not self._current_group_choices():
             raise ChoiceError("当前节点没有可选项")
 
         visible = self._visible_choices(self.current_node)
@@ -198,15 +207,92 @@ class GalGameEngine:
         for plugin in self._plugins:
             plugin.on_choice(choice_index, choice)
 
+        # 还有后续选项组：应用本组选项效果，推进到下一组，留在当前节点依次呈现。
+        if self._choice_group_index + 1 < len(self._choice_groups):
+            self.router.apply_effects(choice.get("effects", {}))
+            self._choice_group_index += 1
+            self.choice_layout.selected_index = 0
+            return self._current_frame()
+
         next_node = self.router.choose(choice)
         return self.jump(next_node)
 
+    def _capture_scene(self) -> dict[str, Any]:
+        """采集进入节点前的演出层状态（背景 / 在场角色），供回滚恢复。"""
+
+        return {
+            "background": self.background.current.path if self.background.current else None,
+            "characters": [
+                {
+                    "character_id": state.character_id,
+                    "position": state.position,
+                    "expression": state.expression,
+                    "outfit": state.outfit,
+                    "pose": state.pose,
+                    "portrait": state.portrait,
+                    "render_mode": state.render_mode,
+                    "transparency": state.transparency,
+                    "visible": state.visible,
+                }
+                for state in self.characters.characters.values()
+            ],
+        }
+
+    def _restore_scene(self, scene: dict[str, Any]) -> None:
+        """按快照恢复背景与在场角色；选项组由目标节点 meta 重建。"""
+
+        if not scene:
+            return
+        background = scene.get("background")
+        if background is not None:
+            self.background.set(background)
+        else:
+            self.background.clear()
+        self.characters.clear()
+        for state in scene.get("characters", []):
+            character_id = state.get("character_id")
+            if not character_id:
+                continue
+            self.characters.show(
+                character_id,
+                position=state.get("position"),
+                expression=state.get("expression"),
+                outfit=state.get("outfit"),
+                pose=state.get("pose"),
+                portrait=state.get("portrait"),
+                render_mode=state.get("render_mode"),
+                transparency=state.get("transparency"),
+                visible=state.get("visible", True),
+            )
+
+    def _sync_choice_groups(self, node: StoryNode) -> None:
+        """解析节点 meta.choice_groups 为有序选项组；无多组时回退平铺 choices。"""
+
+        raw_groups = node.meta.get("choice_groups") or {}
+        groups: list[list[dict[str, Any]]] = []
+        if isinstance(raw_groups, dict):
+            for options in raw_groups.values():
+                if isinstance(options, list) and options:
+                    groups.append(options)
+        self._choice_groups = groups or [node.choices]
+        self._choice_group_index = 0
+        self.choice_layout.selected_index = 0
+
+    def _current_group_choices(self) -> list[dict[str, Any]]:
+        """当前组的原始选项（未做条件过滤）。"""
+
+        if not self._choice_groups:
+            return self.current_node.choices if self.current_node else []
+        if self._choice_group_index >= len(self._choice_groups):
+            return []
+        return self._choice_groups[self._choice_group_index]
+
     def _visible_choices(self, node: StoryNode) -> list[dict[str, Any]]:
-        """过滤掉选项级条件不满足的分支。"""
+        """过滤掉选项级条件不满足的分支，作用于当前选项组。"""
 
         return [
             choice
-            for choice in node.choices
+            for choice in self._current_group_choices()
             if self.script.choice_visible(choice, self.state)
         ]
 
@@ -283,7 +369,7 @@ class GalGameEngine:
 
         if not self.typewriter.state.complete:
             return self.complete_text()
-        if self.current_node.choices:
+        if self._visible_choices(self.current_node):
             return self._current_frame()
         return self.next()
 
@@ -291,9 +377,13 @@ class GalGameEngine:
         if self.current_node is None:
             raise EngineStateError("尚未进入剧情节点")
         rendered = self.script.render_node(self.current_node, self.state)
+        visible = [
+            {**choice, "text": render_text(choice.get("text", ""), self.state.variables)}
+            for choice in self._visible_choices(self.current_node)
+        ]
         return self._to_frame(
             self.current_node,
-            rendered["choices"],
+            visible,
             speaker=rendered["speaker"],
             text=self.typewriter.visible_text() or rendered["text"],
         )
@@ -301,11 +391,17 @@ class GalGameEngine:
     def rollback_one(self) -> Frame:
         entry = self.rollback.rollback()
         target_node_id = self.state.current_node or entry.node_id
+        self._restore_scene(entry.scene)
         self.current_node = self.script.get(target_node_id)
+        self._sync_choice_groups(self.current_node)
         rendered = self.script.render_node(self.current_node, self.state)
+        visible = [
+            {**choice, "text": render_text(choice.get("text", ""), self.state.variables)}
+            for choice in self._visible_choices(self.current_node)
+        ]
         return self._to_frame(
             self.current_node,
-            rendered["choices"],
+            visible,
             speaker=rendered["speaker"],
             text=rendered["text"],
         )
