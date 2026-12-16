@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 from .state import GameState, StateSnapshot
 
@@ -10,6 +11,8 @@ class RollbackEntry:
     snapshot: StateSnapshot
     node_id: str
     label: str = ""
+    #: 进入本节点前的演出层快照（背景 / 在场角色），回滚时一并恢复。
+    scene: dict[str, Any] = field(default_factory=dict)
 
 
 class RollbackManager:
@@ -23,11 +26,12 @@ class RollbackManager:
         self.max_entries = max_entries
         self._entries: list[RollbackEntry] = []
 
-    def push(self, node_id: str, label: str = "") -> None:
+    def push(self, node_id: str, label: str = "", scene: dict[str, Any] | None = None) -> None:
         entry = RollbackEntry(
             snapshot=self.state.snapshot(),
             node_id=node_id,
             label=label,
+            scene=scene or {},
         )
         self._entries.append(entry)
         if len(self._entries) > self.max_entries:
