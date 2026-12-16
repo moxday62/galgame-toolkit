@@ -109,6 +109,9 @@ def build_parser() -> argparse.ArgumentParser:
     catalog_parser.add_argument("--group", help="只显示指定分组")
     catalog_parser.add_argument("--format", choices=["table", "json"], default="json")
 
+    mcp_parser = subparsers.add_parser("mcp", help="以 MCP 协议暴露工具（stdio）")
+    mcp_parser.add_argument("--list", action="store_true", help="只打印适配层工具清单，不启动 Server")
+
     comfy_parser = subparsers.add_parser("comfy", help="探测本机 ComfyUI 抠图能力")
     comfy_parser.add_argument("--url", default="http://127.0.0.1:8188", help="ComfyUI 服务地址")
 
@@ -349,6 +352,28 @@ def run(argv: Sequence[str] | None = None) -> int:
                 )
         else:
             print(json.dumps({"groups": catalog["groups"], "shared_pipelines": catalog["shared_pipelines"], "tools": tools}, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.command == "mcp":
+        from .mcp import is_sdk_available, list_mcp_tools, run_server
+
+        if args.list:
+            print(json.dumps(list_mcp_tools(), ensure_ascii=False, indent=2))
+            return 0
+        if not is_sdk_available():
+            print(
+                json.dumps(
+                    {
+                        "ok": False,
+                        "error": "MCPDependencyError",
+                        "message": "未安装 MCP SDK：请先安装可选依赖 pip install mcp",
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+            return 1
+        run_server()
         return 0
 
     if args.command == "comfy":

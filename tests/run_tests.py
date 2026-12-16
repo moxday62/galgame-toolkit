@@ -5730,6 +5730,52 @@ def test_catalog_wiring_queries() -> None:
     assert_true(any(e.tool_id == "story.validate" for e in successors), "加载之后可接校验")
 
 
+def test_mcp_lists_eligible_pure_data_tools() -> None:
+    from galgame_toolkit.mcp import list_mcp_tools
+
+    tools = list_mcp_tools()
+    assert_true(len(tools) > 0, "MCP 适配层应筛出纯本地工具")
+    ids = {t["name"] for t in tools}
+    assert_true("render.build_scene" not in ids, "needs-engine 工具不应暴露")
+    assert_true("assets.generate" not in ids, "needs-backend 工具不应暴露")
+    for t in tools:
+        assert_true(t["dependency"] == "pure-data", "MCP 清单只含纯本地工具")
+        assert_true(t["input_schema"]["type"] == "object", "入参应为对象 Schema")
+
+
+def test_mcp_dispatch_pure_data_tool() -> None:
+    from galgame_toolkit.mcp import invoke_mcp_tool
+
+    result = invoke_mcp_tool("assets.generator_backends")
+    assert_true(result["tool"] == "assets.generator_backends", "分发应回传工具名")
+    assert_true(isinstance(result["result"], dict), "后端汇总应序列化为字典")
+
+
+def test_mcp_unknown_tool_raises() -> None:
+    from galgame_toolkit.mcp import MCPToolError, invoke_mcp_tool
+
+    raised = False
+    try:
+        invoke_mcp_tool("no.such_tool")
+    except MCPToolError:
+        raised = True
+    assert_true(raised, "未登记工具应抛 MCPToolError")
+
+
+def test_mcp_server_degrades_without_sdk() -> None:
+    from galgame_toolkit.mcp import MCPDependencyError, build_server, is_sdk_available
+
+    if is_sdk_available():
+        server = build_server()
+        assert_true(server is not None, "装了 SDK 应能构建 Server")
+    else:
+        raised = False
+        try:
+            build_server()
+        except MCPDependencyError:
+            raised = True
+        assert_true(raised, "未装 SDK 应抛 MCPDependencyError 降级")
+
 def test_catalog_registers_new_draft_and_vision_tools() -> None:
     import galgame_toolkit.toolbox as toolbox
     from galgame_toolkit.toolbox import catalog
@@ -6619,6 +6665,10 @@ def main() -> None:
         test_catalog_external_tool_registration,
         test_catalog_wiring_queries,
         test_catalog_registers_new_draft_and_vision_tools,
+        test_mcp_lists_eligible_pure_data_tools,
+        test_mcp_dispatch_pure_data_tool,
+        test_mcp_unknown_tool_raises,
+        test_mcp_server_degrades_without_sdk,
         test_preset_pipelines_run_pure_data,
         test_toolkit_settings_roundtrip_and_validate,
         test_generator_backend_reads_settings_fallback,

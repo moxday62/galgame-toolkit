@@ -29,6 +29,7 @@ OpenAI 兼容客户端，**配置驱动、默认离线**。
 | `story_builder/` | 小说解析、标注 / 审查抽象、大纲、结构化行、草稿、改编与导出 |
 | `toolbox/` | 纯数据门面（`analysis.py`）、装配门面（`service.py`）、工具目录契约（`catalog.py`）、适配窗口（`settings.py`） |
 | `engine.py` | 运行时装配核心 |
+| `mcp/` | MCP 接入层：目录工具筛选、JSON Schema、门面分发与 SDK 惰性绑定 |
 | `cli.py` | 命令行入口 |
 | `tests/run_tests.py` | 自登记测试套件（无 pytest） |
 | `tools/audit_deps.py` | 包内相对导入与反向依赖审计脚本 |
@@ -134,5 +135,6 @@ class MyLlmAnnotator(TextAnnotator):
 - 模型标注 / 审查已接通，默认离线、缺凭证回退规则；规则归属对罕见人名、第一人称、跨句指代、非中文称谓覆盖有限。
 - 排版延续口径、非中文默认词表仍为后续项。环境 / 姿势延续到下游节点、多角色进退场 / 站位、表情差分 / 整图立绘双模式、本段出场收窄到节点挂载、素材按角色分桶、多组选项依次呈现已落地；回滚 / 存档 / 内存快照已恢复背景、在场角色、CG 与音频轨道（SE / 语音只回写记录不重播，细节见 guide 第 8 节）。
 - 完整创作—出图—绑定—演出工作流尚未端到端闭环；绘图 / 抠图 / 骨骼绑定 / 实时渲染多为离线或桩实现。
+- MCP 接入已落地骨架：`mcp/adapter.py` 纯数据筛选纯本地无状态工具并生成 Schema，`mcp/server.py` 惰性绑定官方 SDK（可选依赖 `pip install mcp`，缺失降级）；首轮统一 dispatch 入口，needs-engine / needs-backend 与领域对象入参工具不暴露；HTTP/SSE、每工具独立签名为后续项。
 
 更细的误解排查与契约字段见 [`docs/story-pipeline-guide.md`](docs/story-pipeline-guide.md) 第 8、9 节。

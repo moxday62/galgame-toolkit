@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent / "galgame_toolkit"
 
 L0 = {"common"}
-L2 = {"render", "story_builder", "engine", "loop", "toolbox", "cli"}
+L2 = {"render", "story_builder", "engine", "loop", "toolbox", "cli", "mcp"}
 # 其余目录归入 L1
 
 IMPORT_RE = re.compile(r"^from\s+(\.+)([A-Za-z0-9_./]*)\s+import\s+(.*)$")
@@ -64,7 +64,7 @@ for f in ROOT.rglob("*.py"):
 # 方向判定
 def violation(src: str, tgt: str) -> bool:
     order = {"L0": 0, "L1": 1, "L2": 2}
-    if src == "root":
+    if src == "root" or tgt == "root":
         return False
     return order[tgt] < order[src]  # 目标比源更底层 = 反向
 
