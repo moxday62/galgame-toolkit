@@ -10,10 +10,7 @@ from .art_request import CharacterArtRequest, NodeArtRequest, SceneArtRequest
 from .brief import BriefExtractor, CharacterBrief, PlotPoint, SceneBrief
 from .outline import StoryOutline
 from .quiz import QuizOption, QuizQuestion
-from .scriptline import (
-    CHARACTER_TARGET_KEYS,
-    RENDER_MODE_EXPRESSION,
-)
+from .scriptline import CHARACTER_TARGET_KEYS
 
 
 @dataclass
@@ -383,15 +380,20 @@ class NovelAdapter:
         brief: CharacterBrief | None,
         target: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """按角色简报构造节点角色卡，再叠加结构化行目标。"""
+        """按角色简报构造节点角色卡，再叠加结构化行目标。
+
+        未被指令显式指定的字段留空（``None``），不下发站位 / 表情 / 服装兜底字符串：
+        引擎 ``show`` 走字段级增量叠加时，空字段继承上一节点状态，避免下游节点把
+        角色打回默认站位 / 表情。美术请求侧另用兜底默认值补全。
+        """
 
         card: dict[str, Any] = {
             "character_id": brief.character_id if brief else "",
-            "position": "center",
-            "expression": "neutral",
-            "outfit": "default",
+            "position": None,
+            "expression": None,
+            "outfit": None,
             "pose": None,
-            "render_mode": RENDER_MODE_EXPRESSION,
+            "render_mode": None,
             "portrait": None,
         }
         if target:
@@ -556,9 +558,9 @@ class NovelAdapter:
                     CharacterArtRequest(
                         character_id=cid,
                         name=brief.name if brief else cid,
-                        expression=card.get("expression", "neutral"),
-                        outfit=card.get("outfit", "default"),
-                        position=card.get("position", "center"),
+                        expression=card.get("expression") or "neutral",
+                        outfit=card.get("outfit") or "default",
+                        position=card.get("position") or "center",
                         required_expressions=["neutral"],
                         required_outfits=["default"],
                         body_range="upper_body",

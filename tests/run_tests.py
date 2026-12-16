@@ -354,6 +354,90 @@ def test_rollback_restores_scene_layer() -> None:
     assert_true("lin_jia" in engine.characters.characters, "回滚应恢复甲场景角色")
     assert_true("yun_er" not in engine.characters.characters, "乙场景角色应随回滚移除")
 
+def test_engine_inherits_character_state_across_nodes() -> None:
+    # 上游节点显式指定站位 / 表情 / 服装 / 姿势；下游节点只挂角色卡、不再给这些字段，
+    # 增量叠加应继承上游状态，背景同样延续到未声明背景的节点。
+    script = StoryScript.from_dict([
+        {"id": "a", "text": "初见", "background": "bg_a",
+         "character": {"character_id": "lin_jia", "position": "left",
+                         "expression": "smile", "outfit": "uniform",
+                         "pose": "crossed_arms"}, "next": "b"},
+        {"id": "b", "text": "继续对话",
+         "character": {"character_id": "lin_jia"}, "next": "end"},
+        {"id": "end", "text": "结束", "ending": "clear"},
+    ])
+    engine = GalGameEngine(script)
+    engine.start("a")
+    engine.jump("b")
+    state = engine.characters.characters["lin_jia"]
+    assert_true(state.position == "left", "站位应沿用上一节点")
+    assert_true(state.expression == "smile", "表情应沿用上一节点")
+    assert_true(state.outfit == "uniform", "服装应沿用上一节点")
+    assert_true(state.pose == "crossed_arms", "姿势应沿用上一节点")
+    assert_true(engine.background.current.path == "bg_a", "背景应延续到未声明背景的节点")
+
+def test_save_load_restores_scene_layer() -> None:
+    with tempfile.TemporaryDirectory() as directory:
+        script = StoryScript.from_dict([
+            {"id": "a", "text": "初见", "background": "bg_a",
+             "character": {"character_id": "lin_jia", "position": "left",
+                             "expression": "smile"}, "next": "b"},
+            {"id": "b", "text": "继续",
+             "character": {"character_id": "lin_jia"}, "next": "end"},
+            {"id": "end", "text": "结束", "ending": "clear"},
+        ])
+        engine = GalGameEngine(script)
+        engine.start("a")
+        engine.jump("b")
+        save_path = Path(directory) / "progress.json"
+        engine.save(save_path)
+        restored = GalGameEngine(script)
+        restored.load(save_path)
+        state = restored.characters.characters["lin_jia"]
+        assert_true(restored.background.current.path == "bg_a", "读档应恢复存档点背景")
+        assert_true(state.position == "left", "读档应恢复延续站位")
+        assert_true(state.expression == "smile", "读档应恢复延续表情")
+
+def test_snapshot_restores_scene_layer() -> None:
+    script = StoryScript.from_dict([
+        {"id": "a", "text": "初见", "background": "bg_a",
+         "character": {"character_id": "lin_jia", "position": "left",
+                         "expression": "smile"}, "next": "b"},
+        {"id": "b", "text": "继续",
+         "character": {"character_id": "lin_jia"}, "next": "end"},
+        {"id": "end", "text": "结束", "ending": "clear"},
+    ])
+    engine = GalGameEngine(script)
+    engine.start("a")
+    engine.jump("b")
+    snapshot = engine.snapshot()
+    restored = GalGameEngine(script)
+    restored.restore(snapshot)
+    state = restored.characters.characters["lin_jia"]
+    assert_true(restored.background.current.path == "bg_a", "快照应恢复背景")
+    assert_true(state.position == "left", "快照应恢复延续站位")
+    assert_true(state.expression == "smile", "快照应恢复延续表情")
+
+def test_adapter_card_leaves_unspecified_fields_empty() -> None:
+    from galgame_toolkit.story_builder import DraftChapter, ScriptDraft
+    from galgame_toolkit.story_builder.scriptline import ScriptLine
+
+    draft = ScriptDraft(
+        title="无指令",
+        characters=[{"character_id": "lin_jia", "name": "林甲"}],
+        chapters=[DraftChapter(
+            chapter_id="p1", title="第一章",
+            lines=[ScriptLine(line_id="d__000", line_type="dialogue",
+                              speaker="林甲", text="走吧。")],
+        )],
+    )
+    result = NovelAdapter().adapt(draft.to_outline())
+    card = result.script.nodes["p1"].character
+    assert_true(card is not None, "节点应挂角色卡")
+    assert_true(card["position"] is None, "未指定站位应留空供引擎继承")
+    assert_true(card["expression"] is None, "未指定表情应留空供引擎继承")
+    assert_true(card["outfit"] is None, "未指定服装应留空供引擎继承")
+
 def test_engine_steps_through_choice_groups() -> None:
     script = StoryScript.from_dict([
         {
@@ -6072,6 +6156,10 @@ def main() -> None:
         test_engine_consumes_exit_characters_to_hide,
         test_engine_steps_through_choice_groups,
         test_rollback_restores_scene_layer,
+        test_engine_inherits_character_state_across_nodes,
+        test_adapter_card_leaves_unspecified_fields_empty,
+        test_save_load_restores_scene_layer,
+        test_snapshot_restores_scene_layer,
         test_choice_conditions_hide_unavailable_branches,
         test_node_condition_fallback_node_is_used,
         test_constant_expression_condition_detected,

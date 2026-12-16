@@ -416,6 +416,7 @@ class GalGameEngine:
             "state": self.state.to_dict(),
             "settings": self.settings.to_dict(),
             "typewriter": self.typewriter.to_dict(),
+            "scene": self._capture_scene(),
             "saved_at": time.time(),
         }
         output = Path(path)
@@ -433,6 +434,9 @@ class GalGameEngine:
         if "settings" in payload:
             self.settings = SettingsState.from_dict(payload["settings"])
         self.typewriter = TypewriterController.from_dict(payload.get("typewriter", {}))
+        # 先还原存档点演出层（背景 / 在场角色），再按当前节点重演叠加指令。
+        if "scene" in payload and payload["scene"] is not None:
+            self._restore_scene(payload["scene"])
         for plugin in self._plugins:
             plugin.on_load(str(path))
         if self.state.current_node:
@@ -444,13 +448,15 @@ class GalGameEngine:
         return self.export_state()
 
     def restore(self, snapshot: dict[str, Any]) -> None:
-        """从快照还原状态和设置。"""
+        """从快照还原状态、设置与演出层。"""
 
         self.state = GameState.from_dict(snapshot.get("state", {}))
         if "settings" in snapshot:
             self.settings = SettingsState.from_dict(snapshot["settings"])
         self.dialogue = DialoguePresenter(type_speed=self.settings.text_speed)
         self.typewriter = TypewriterController.from_dict(snapshot.get("typewriter", {}))
+        if snapshot.get("scene") is not None:
+            self._restore_scene(snapshot["scene"])
         if self.state.current_node:
             self.current_node = self.script.get(self.state.current_node)
 
@@ -459,6 +465,7 @@ class GalGameEngine:
             "state": self.state.to_dict(),
             "settings": self.settings.to_dict(),
             "typewriter": self.typewriter.to_dict(),
+            "scene": self._capture_scene(),
         }
 
     def _apply_node_cg(self, node: StoryNode) -> None:
