@@ -93,14 +93,24 @@ JSON 剧情脚本 + asset_manifest + art_requests
 `target`（建模 / 场景指令）与 `branch`（分支路由）**分离填写，不混填**：
 
 ```jsonc
-// target
-{ "character_id": "shen_qing", "expression": "smile", "position": "center",
-  "pose": null, "outfit": "default", "background": null }
+// target（角色指令；background 只挂 environment 行）
+{ "character_id": "shen_qing", "expression": "smile", "position": "left",
+  "pose": null, "outfit": "default", "render_mode": "expression",
+  "portrait": null, "enter": true, "exit": false, "background": null }
 
 // branch（仅 choice 行）
 { "group": "reply_001", "option_index": 0, "next": "scene_stay",
   "conditions": [], "effects": {} }
 ```
+
+角色指令槽位（均可选，缺省回退默认值）：
+
+- `character_id`：指令对应的角色，进退场 / 站位 / 表情都挂在它名下；模型想让几人同时在场就挂几条角色指令，剧本层不预设出场人数。
+- `position`：站位参数，由模型自填自由串（默认回退 `center`），不强绑左 / 中 / 右三档；渲染层按角色卡数量与位置上屏。
+- `expression`：表情差分键（`render_mode=expression` 时用）；`portrait`：整图立绘差分键（`render_mode=portrait` 时用）。
+- `render_mode`：`expression`（换表情差分，默认）/ `portrait`（换整张贴图立绘），两种表现方式可开关，不绑死。
+- `enter` / `exit`：进场 / 退场标记，与 `character_id` 对应；退场角色登记到节点 `meta.exit_characters`，由渲染层下屏。
+- `pose` / `outfit`：姿势 / 服装差分；`background`：仅 `environment` 行使用。
 
 - 选项成组：同组选项共用 `branch.group`，`option_index` 从 0 起；先做不分支剧情时 `next` / `conditions` / `effects` 可留空。
 - 归属不确定的说话人**留空**，不伪造角色；行类型非法时审查回写会剔除该字段。
@@ -120,6 +130,21 @@ JSON 剧情脚本 + asset_manifest + art_requests
 
 节点 `choices` 为 `list[dict]`，每条：`{ "text": str, "next": str, "conditions"?: list[dict], "effects"?: dict }`；
 加载校验要求 `text` 与 `next` 必备。运行时选项按 `conditions` 隐藏，选中先 `apply_effects` 再跳 `next`。
+
+### 5.4 角色素材包目录约定（`assets/importer.py`）
+
+素材按 `character_id` 聚合成一个角色素材包，包内按差分类型分桶扫描登记；换立绘 / 表情属后期美术加工，
+与剧本层独立，剧本链路只产出对话框文本与角色指令，不绑定具体贴图：
+
+```text
+characters/<character_id>/portraits/<差分键>.png     # 整图立绘差分
+characters/<character_id>/outfits/<服装键>.png       # 服装差分
+characters/<character_id>/expressions/<表情键>.png   # 表情差分
+characters/<character_id>/<差分键>.png               # 兼容旧约定，归 portraits
+```
+
+扫描结果进 Manifest 的 `characters[<id>]`：`portraits` / `outfits` / `expressions` 三个分桶；
+`build_bundle(root)` 直接登记进资源包。平铺旧目录约定仍兼容，不强制迁移。
 
 ## 6. 自写适配器怎么接
 
@@ -221,14 +246,16 @@ class MyLlmReviewer(ScriptReviewer):
 
 - **模型标注 / 模型审查已接通**：`LlmAnnotator` / `LlmReviewer` 经可选 OpenAI 兼容客户端完成归属回填、角色场景落表与逐行审查；默认离线，缺凭证回退规则。
 - **适配层健壮性**：hybrid 模型标注 / 审查抛任意异常（缺凭证、网络、解析、类型错误）均回退规则结果；模型 JSON 的 `null` 数组 / 对象字段与非法序号兜底为空集合 / 默认值，解析异常归一化为 `LlmClientError`；模型名校验剔除状语副词、动作动词短语与「地 / 得 / 的」后缀；归属回填按出现顺序配对，空 `speaker` 不清空已有归属。
-- **模型结构化行入口已接通**：模型在 `lines` 产出的动作 / 神态 / OS / 环境 / 姿势 / 选项行经标注器带回 `ScriptDraft`，模型行优先、规则台词补缺兜底；结构化行 `target`（背景 / 表情 / 姿势 / 站位 / 服装）叠加到节点角色卡与背景。
-  环境 / 姿势行向下游节点持续生效、引擎多组选项依次呈现仍属后续专项。
+- **模型结构化行入口已接通**：模型在 `lines` 产出的动作 / 神态 / OS / 环境 / 姿势 / 选项行经标注器带回 `ScriptDraft`，模型行优先、规则台词补缺兜底；结构化行 `target`（背景 / 表情 / 姿势 / 站位 / 服装 / 进退场 / 表现模式 / 整图差分）叠加到节点角色卡与背景。
+- **多角色在场与进退场已落地**：本段出场角色按归属台词说话人 + 结构化行角色指令收窄到节点挂载（顶层全量角色库仍保留供素材清单 / 设定卡）；多条角色指令落成主卡 + `characters` 多角色卡，站位由模型指令透传；退场角色登记到 `meta.exit_characters`。单人对镜说话换谁上谁、多人同时在场由模型判断挂几条指令，剧本层不预设人数。
+- **角色层增量叠加与双表现模式已落地**：已在场角色再次 `show` 走字段级增量合并，未指定字段继承上一状态，不被整体重建冲掉站位 / 服装 / 姿势；`expression`（换表情差分）与 `portrait`（换整图立绘）两种模式可开关，`change_expression` / `show_portrait` 对应切换。
+- **素材包按角色聚合差分已落地**：`importer` 按 `portraits` / `outfits` / `expressions` 分桶扫描登记，兼容旧平铺约定；换立绘 / 表情是后期美术加工，与剧本层解耦。
 - **规则归属局限**：散文中罕见人名、第一人称说话人、跨句指代、非中文称谓多靠正则与就近窗口，覆盖不到即留空；
-  规则词表（称谓 / 谓语 / 状语 / 停用字 / 环境词）可在构造 `BriefExtractor` 时覆盖，自定义谓语会贯通归属正则；通用语义理解不在规则层承诺范围。
+  规则词表（称谓 / 谓语 / 状语 / 停用字 / 环境词）可在构造 `BriefExtractor` 时覆盖，自定义谓语会贯通归属正则；通用语义理解不在规则层承诺范围。规则老路径按"敏感词列表"口径维护，支持模型填词与结构句式可配置即收口，不再打磨规则语义覆盖。
 - **白板角色**：一键导入时，剧本里出现过但角色表未登记的说话人会自动补一张占位角色卡（`notes` 标注"白板占位，待模型/人工补角色卡"），
   保证节点挂载、素材清单与角色卡三处口径一致；占位卡不代表已有立绘或设定。
 - **多选择组**：当前运行时一个节点只平铺一个选择组（取非空 `group` 首组）；非首组选项已序列化进 `node.meta.choice_groups` 保留，多组依次呈现留待后续。
-- **环境 / 姿势行的演出落地**、**pose 字段与角色状态对齐**、**按本段出场角色收窄角色表** 等仍为后续项。
+- **仍属后续专项（不绑死）**：环境 / 姿势行向下游节点持续生效；多组选项连续跳转与当前组 / 组序号状态；回滚快照延续（姿态 / 站位 / 站位排版）；排版延续口径（继承上段结尾 vs 审查模型补开头）；非中文内置词表（当前靠大模型 + 注入词表，规则层不内置多语种表）。
 
 ## 9. 常见误解 Q&A
 
