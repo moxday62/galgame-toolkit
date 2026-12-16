@@ -398,6 +398,32 @@ def test_save_load_restores_scene_layer() -> None:
         assert_true(state.position == "left", "读档应恢复延续站位")
         assert_true(state.expression == "smile", "读档应恢复延续表情")
 
+def test_rollback_restores_cg_layer() -> None:
+    script = StoryScript.from_dict([
+        {"id": "a", "text": "无CG", "next": "b"},
+        {"id": "b", "text": "插CG", "cg": "memory_bridge", "next": "end"},
+        {"id": "end", "text": "结束", "ending": "clear"},
+    ])
+    engine = GalGameEngine(script)
+    engine.start("a")
+    engine.jump("b")
+    assert_true(engine.cg.current is not None, "进入 CG 节点应上屏 CG")
+    engine.rollback_one()
+    assert_true(engine.cg.current is None, "回滚应撤除上一节点插入的 CG")
+
+def test_snapshot_restores_cg_layer() -> None:
+    script = StoryScript.from_dict([
+        {"id": "a", "text": "带CG", "cg": "memory_bridge", "next": "end"},
+        {"id": "end", "text": "结束", "ending": "clear"},
+    ])
+    engine = GalGameEngine(script)
+    engine.start("a")
+    snapshot = engine.snapshot()
+    restored = GalGameEngine(script)
+    restored.restore(snapshot)
+    assert_true(restored.cg.current is not None, "快照应恢复 CG 图层")
+    assert_true(restored.cg.current.cg_id == "memory_bridge", "快照应还原 CG ID")
+
 def test_snapshot_restores_scene_layer() -> None:
     script = StoryScript.from_dict([
         {"id": "a", "text": "初见", "background": "bg_a",
@@ -6160,6 +6186,8 @@ def main() -> None:
         test_adapter_card_leaves_unspecified_fields_empty,
         test_save_load_restores_scene_layer,
         test_snapshot_restores_scene_layer,
+        test_rollback_restores_cg_layer,
+        test_snapshot_restores_cg_layer,
         test_choice_conditions_hide_unavailable_branches,
         test_node_condition_fallback_node_is_used,
         test_constant_expression_condition_detected,

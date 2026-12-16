@@ -218,10 +218,11 @@ class GalGameEngine:
         return self.jump(next_node)
 
     def _capture_scene(self) -> dict[str, Any]:
-        """采集进入节点前的演出层状态（背景 / 在场角色），供回滚恢复。"""
+        """采集进入节点前的演出层状态（背景 / 在场角色 / CG），供回滚恢复。"""
 
         return {
             "background": self.background.current.path if self.background.current else None,
+            "cg": self._frame_cg_state(),
             "characters": [
                 {
                     "character_id": state.character_id,
@@ -248,6 +249,18 @@ class GalGameEngine:
             self.background.set(background)
         else:
             self.background.clear()
+        cg_state = scene.get("cg")
+        if cg_state is None:
+            self.cg.clear()
+        else:
+            self.cg.show(
+                cg_id=cg_state["cg_id"],
+                path=cg_state.get("path"),
+                layer=cg_state.get("layer", "cg"),
+                scale=cg_state.get("scale", 1.0),
+                visible=cg_state.get("visible", True),
+                **cg_state.get("extra", {}),
+            )
         self.characters.clear()
         for state in scene.get("characters", []):
             character_id = state.get("character_id")
