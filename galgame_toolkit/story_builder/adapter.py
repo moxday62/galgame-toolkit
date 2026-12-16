@@ -10,6 +10,10 @@ from .art_request import CharacterArtRequest, NodeArtRequest, SceneArtRequest
 from .brief import BriefExtractor, CharacterBrief, PlotPoint, SceneBrief
 from .outline import StoryOutline
 from .quiz import QuizOption, QuizQuestion
+from .scriptline import (
+    CHARACTER_TARGET_KEYS,
+    RENDER_MODE_EXPRESSION,
+)
 
 
 @dataclass
@@ -172,26 +176,50 @@ class NovelAdapter:
         dialogues = list(getattr(point, "dialogues", None) or [])
         attributed = [dialogue for dialogue in dialogues if dialogue.get("speaker")]
         unresolved = [dialogue["text"] for dialogue in dialogues if not dialogue.get("speaker")]
-        line_background, char_target = NovelAdapter._collect_line_targets(
+        line_background, char_targets, exit_ids = NovelAdapter._collect_character_targets(
             getattr(point, "lines", None) or []
         )
 
-        # 主干叙述节点说话人恒为旁白；本段首个归属角色只用于立绘挂载，不改 speaker。
+        # 本段出场角色：归属台词说话人 + 结构化行里的角色指令；收窄只作用节点挂载，
+        # 顶层全量角色库仍保留供素材清单 / 设定卡使用。
+        target_by_id = {target["character_id"]: target for target in char_targets}
+        present: list[tuple[CharacterBrief | None, dict[str, Any]]] = []
+        seen_ids: set[str] = set()
+        for dialogue in attributed:
+            name = dialogue["speaker"]
+            brief = char_by_name.get(name)
+            cid = brief.character_id if brief else BriefExtractor._slug(name)
+            if cid in seen_ids:
+                continue
+            seen_ids.add(cid)
+            present.append((brief, target_by_id.get(cid) or target_by_id.get(name)))
+        for target in char_targets:
+            cid = target["character_id"]
+            if cid in seen_ids:
+                continue
+            seen_ids.add(cid)
+            brief = next((b for b in characters if b.character_id == cid), None)
+            present.append((brief, target))
+
+        # 主角色卡：本段首位；本段无人出场时回退全量首位兜底，避免空卡。
         speaker = NovelAdapter.NARRATOR_SPEAKER
+        primary = present[0] if present else (
+            (characters[0], None) if characters else (None, None)
+        )
+        primary_brief, primary_target = primary
+        # 模型给的 character_id 与规则白板 slug 可能不一致；id/名称都没对上、且本段
+        # 仅有一个角色目标时，把该目标兜底叠加给主卡，避免表情 / 站位丢失。
+        if primary_target is None and len(char_targets) == 1:
+            primary_target = char_targets[0]
         character: dict[str, Any] | None = None
-        primary_brief = characters[0] if characters else None
-        if attributed:
-            primary_name = attributed[0]["speaker"]
-            primary_brief = char_by_name.get(primary_name) or primary_brief
-        if primary_brief:
-            character = {
-                "character_id": primary_brief.character_id,
-                "position": "center",
-                "expression": "neutral",
-                "outfit": "default",
-                "pose": None,
-            }
-            NovelAdapter._overlay_target(character, char_target)
+        characters_out: list[dict[str, Any]] = []
+        if primary_brief is not None or primary_target:
+            character = NovelAdapter._build_character_card(primary_brief, primary_target)
+        for brief, target in present[1:]:
+            card = NovelAdapter._build_character_card(brief, target)
+            if character and card["character_id"] == character["character_id"]:
+                continue
+            characters_out.append(card)
 
         tags = list(point.tags) + ["adapted"]
         if unresolved:
@@ -203,6 +231,7 @@ class NovelAdapter:
             text=point.summary,
             background=line_background or (scene.scene_id if scene else None),
             character=character,
+            characters=characters_out,
             next=None,
             tags=tags,
             lines=list(getattr(point, "lines", None) or []),
@@ -211,6 +240,7 @@ class NovelAdapter:
                 "source_title": point.title,
                 "beat_type": point.beat_type,
                 "dialogues": dialogues,
+                "exit_characters": exit_ids,
             },
         )
 
@@ -240,18 +270,23 @@ class NovelAdapter:
             ]
             if not matched_lines and index < len(dialogue_script_lines):
                 matched_lines = [dialogue_script_lines[index]]
-            line_background, char_target = NovelAdapter._collect_line_targets(matched_lines)
+            line_background, char_targets, exit_ids = NovelAdapter._collect_character_targets(matched_lines)
 
+            target_by_id = {target["character_id"]: target for target in char_targets}
+            primary_target = target_by_id.get(brief.character_id) if brief else None
+            if primary_target is None and len(char_targets) == 1:
+                primary_target = char_targets[0]
             character: dict[str, Any] | None = None
-            if brief:
-                character = {
-                    "character_id": brief.character_id,
-                    "position": "center",
-                    "expression": "neutral",
-                    "outfit": "default",
-                    "pose": None,
-                }
-                NovelAdapter._overlay_target(character, char_target)
+            if brief or primary_target:
+                character = NovelAdapter._build_character_card(brief, primary_target)
+
+            characters_out: list[dict[str, Any]] = []
+            for target in char_targets:
+                cid = target["character_id"]
+                if character and cid == character["character_id"]:
+                    continue
+                side_brief = next((b for b in characters if b.character_id == cid), None)
+                characters_out.append(NovelAdapter._build_character_card(side_brief, target))
 
             unresolved = not speaker
             tags = list(point.tags) + ["adapted", "dialogue"]
@@ -265,6 +300,7 @@ class NovelAdapter:
                     text=dialogue["text"],
                     background=line_background or (scene.scene_id if scene else None),
                     character=character,
+                    characters=characters_out,
                     next=None,
                     tags=tags,
                     lines=matched_lines,
@@ -273,23 +309,31 @@ class NovelAdapter:
                         "source_title": point.title,
                         "dialogue": True,
                         "speaker_unresolved": unresolved,
+                        "exit_characters": exit_ids,
                     },
                 )
             )
         return dialogue_nodes
 
     @staticmethod
-    def _collect_line_targets(
+    def _collect_character_targets(
         lines: list[dict[str, Any]],
-    ) -> tuple[str | None, dict[str, Any]]:
-        """从结构化行提取建模 / 场景指令：environment 行取背景，其余行取角色目标。
+    ) -> tuple[str | None, list[dict[str, Any]], list[str]]:
+        """从结构化行提取场景与各角色指令。
 
-        返回 ``(background, char_target)``；``char_target`` 键为
-        ``character_id/position/expression/pose/outfit``，供叠加到节点角色卡。
+        返回 ``(background, character_targets, exit_ids)``：
+
+        - ``background``：``environment`` 行的背景目标；
+        - ``character_targets``：按 ``character_id`` 聚合的角色指令列表，每名角色一个
+          dict，含站位 / 表情 / 姿势 / 服装 / 表现模式 / 整图差分键；模型想让几人
+          在场就挂几条角色指令，不预设人数；
+        - ``exit_ids``：带退场标记的角色 id 列表，供渲染层下屏。
         """
 
         background: str | None = None
-        char_target: dict[str, Any] = {}
+        by_id: dict[str, dict[str, Any]] = {}
+        order: list[str] = []
+        exit_ids: list[str] = []
         for line in lines:
             target = line.get("target")
             if not isinstance(target, dict):
@@ -299,17 +343,66 @@ class NovelAdapter:
                 if bg:
                     background = str(bg)
                 continue
-            for key in ("character_id", "position", "expression", "pose", "outfit"):
+            character_id = str(target.get("character_id") or "").strip()
+            if not character_id:
+                continue
+            if character_id not in by_id:
+                by_id[character_id] = {"character_id": character_id}
+                order.append(character_id)
+            bucket = by_id[character_id]
+            for key in CHARACTER_TARGET_KEYS:
+                if key == "character_id":
+                    continue
                 value = target.get(key)
                 if value:
-                    char_target[key] = value
-        return background, char_target
+                    bucket[key] = value
+            if target.get("exit") and character_id not in exit_ids:
+                exit_ids.append(character_id)
+        return background, [by_id[cid] for cid in order], exit_ids
+
+    @staticmethod
+    def _collect_line_targets(
+        lines: list[dict[str, Any]],
+    ) -> tuple[str | None, dict[str, Any]]:
+        """兼容旧接口：返回 ``(background, 合并后的单角色目标)``。
+
+        多角色指令合并到一张目标卡（后出现的字段覆盖先出现的）；多角色场景请改用
+        :meth:`_collect_character_targets` 取分角色列表与退场 id。
+        """
+
+        background, character_targets, _exit_ids = NovelAdapter._collect_character_targets(lines)
+        merged: dict[str, Any] = {}
+        for target in character_targets:
+            for key, value in target.items():
+                if value:
+                    merged[key] = value
+        return background, merged
+
+    @staticmethod
+    def _build_character_card(
+        brief: CharacterBrief | None,
+        target: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """按角色简报构造节点角色卡，再叠加结构化行目标。"""
+
+        card: dict[str, Any] = {
+            "character_id": brief.character_id if brief else "",
+            "position": "center",
+            "expression": "neutral",
+            "outfit": "default",
+            "pose": None,
+            "render_mode": RENDER_MODE_EXPRESSION,
+            "portrait": None,
+        }
+        if target:
+            NovelAdapter._overlay_target(card, target)
+        return card
 
     @staticmethod
     def _overlay_target(character: dict[str, Any], target: dict[str, Any]) -> None:
         """把结构化行的角色目标叠加到节点角色卡，非空字段覆盖兜底默认值。"""
 
-        for key in ("character_id", "position", "expression", "pose", "outfit"):
+        for key in CHARACTER_TARGET_KEYS:
             if target.get(key):
                 character[key] = target[key]
 
@@ -448,15 +541,24 @@ class NovelAdapter:
 
         for node in nodes:
             character_requests: list[CharacterArtRequest] = []
+            seen_card_ids: set[str] = set()
+            cards: list[dict[str, Any]] = []
             if node.character:
-                brief = character_by_id.get(node.character["character_id"])
+                cards.append(node.character)
+            cards.extend(node.characters)
+            for card in cards:
+                cid = card.get("character_id", "")
+                if not cid or cid in seen_card_ids:
+                    continue
+                seen_card_ids.add(cid)
+                brief = character_by_id.get(cid)
                 character_requests.append(
                     CharacterArtRequest(
-                        character_id=node.character["character_id"],
-                        name=brief.name if brief else node.character["character_id"],
-                        expression=node.character.get("expression", "neutral"),
-                        outfit=node.character.get("outfit", "default"),
-                        position=node.character.get("position", "center"),
+                        character_id=cid,
+                        name=brief.name if brief else cid,
+                        expression=card.get("expression", "neutral"),
+                        outfit=card.get("outfit", "default"),
+                        position=card.get("position", "center"),
                         required_expressions=["neutral"],
                         required_outfits=["default"],
                         body_range="upper_body",
