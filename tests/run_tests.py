@@ -324,6 +324,68 @@ def test_script_initial_state_seeded_into_engine() -> None:
     assert_true(frame.speaker == "主角", "初始变量应参与文本插值")
 
 
+def test_engine_consumes_exit_characters_to_hide() -> None:
+    script = StoryScript.from_dict([
+        {"id": "a", "text": "上场", "character": {"character_id": "lin_jia"}, "next": "b"},
+        {"id": "b", "text": "退场", "meta": {"exit_characters": ["lin_jia"]}, "next": "end"},
+        {"id": "end", "text": "结束", "ending": "clear"},
+    ])
+    engine = GalGameEngine(script)
+    engine.start("a")
+    assert_true("lin_jia" in engine.characters.characters, "上场角色应在场")
+    engine.jump("b")
+    assert_true("lin_jia" not in engine.characters.characters, "退场指令登记的角色应下屏")
+
+def test_rollback_restores_scene_layer() -> None:
+    script = StoryScript.from_dict([
+        {"id": "a", "text": "场景甲", "background": "bg_a",
+         "character": {"character_id": "lin_jia"}, "next": "b"},
+        {"id": "b", "text": "场景乙", "background": "bg_b",
+         "character": {"character_id": "yun_er"}, "next": "end"},
+        {"id": "end", "text": "结束", "ending": "clear"},
+    ])
+    engine = GalGameEngine(script)
+    engine.start("a")
+    engine.jump("b")
+    assert_true(engine.background.current.path == "bg_b", "进入乙场景应换背景")
+    assert_true("yun_er" in engine.characters.characters, "乙场景角色应在场")
+    engine.rollback_one()
+    assert_true(engine.background.current.path == "bg_a", "回滚应恢复背景")
+    assert_true("lin_jia" in engine.characters.characters, "回滚应恢复甲场景角色")
+    assert_true("yun_er" not in engine.characters.characters, "乙场景角色应随回滚移除")
+
+def test_engine_steps_through_choice_groups() -> None:
+    script = StoryScript.from_dict([
+        {
+            "id": "start", "text": "抉择",
+            "choices": [{"text": "友好", "next": "end"}],
+            "meta": {"choice_groups": {
+                "attitude": [
+                    {"text": "友好", "next": "end", "effects": {"flag": "warm"}},
+                    {"text": "冷淡", "next": "end"},
+                ],
+                "action": [
+                    {"text": "上前", "next": "end"},
+                    {"text": "退后", "next": "end"},
+                ],
+            }},
+        },
+        {"id": "end", "text": "结束", "ending": "clear"},
+    ])
+    engine = GalGameEngine(script)
+    frame = engine.start("start")
+    assert_true(len(frame.choices) == 2, "首组应先呈现态度选项")
+    assert_true(frame.choices[0]["text"] == "友好", "首组首项应为友好")
+
+    f1 = engine.choose(0)
+    assert_true(f1.node_id == "start", "中间组选择应留在当前节点")
+    assert_true(engine.state.has_flag("warm"), "中间组选项效果应落地")
+    assert_true(len(f1.choices) == 2, "推进到下一组行动选项")
+    assert_true(f1.choices[0]["text"] == "上前", "下一组首项应为上前")
+
+    f2 = engine.choose(0)
+    assert_true(f2.node_id == "end", "最后一组选择后应按路由跳转")
+
 def test_choice_conditions_hide_unavailable_branches() -> None:
     script = StoryScript.from_dict([
         {
@@ -6007,6 +6069,9 @@ def main() -> None:
         test_nano_banana_profile_reports_source_and_contract,
         test_toolbox_generator_backend_registry_and_catalog,
         test_script_initial_state_seeded_into_engine,
+        test_engine_consumes_exit_characters_to_hide,
+        test_engine_steps_through_choice_groups,
+        test_rollback_restores_scene_layer,
         test_choice_conditions_hide_unavailable_branches,
         test_node_condition_fallback_node_is_used,
         test_constant_expression_condition_detected,
