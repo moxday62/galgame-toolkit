@@ -5854,6 +5854,67 @@ def test_catalog_registers_sfx_tools() -> None:
         assert_true(entry.outputs[0].name == 'SfxResult', '出参应为 SfxResult')
         assert_true(entry.side_effect, '合成落盘 WAV 应标记有副作用')
 
+def test_vocal_renders_in_range() -> None:
+    from galgame_toolkit.assets.sfx.vocal import VocalNote, render_vocal
+
+    note = VocalNote(f0=220.0, vowel='a', emotion='neutral')
+    samples = render_vocal(note)
+    assert_true(len(samples) > 0, '哼鸣样本不应为空')
+    assert_true(all(-1.0 <= s <= 1.0 for s in samples), '样本应在 [-1,1]')
+    assert_true(max(abs(s) for s in samples) > 0, '不应全为静音')
+
+
+def test_vocal_invalid_note_fails() -> None:
+    from galgame_toolkit.assets.sfx.vocal import VocalNote, render_vocal
+
+    bad = [
+        VocalNote(vowel='x'),
+        VocalNote(emotion='shout'),
+        VocalNote(f0=-10),
+        VocalNote(breath=1.5),
+    ]
+    for note in bad:
+        raised = False
+        try:
+            render_vocal(note)
+        except ValueError:
+            raised = True
+        assert_true(raised, f'非法哼鸣规格应报错: {note.to_dict()}')
+
+
+def test_vocal_seed_deterministic() -> None:
+    from galgame_toolkit.assets.sfx.vocal import VocalNote, render_vocal
+
+    a = render_vocal(VocalNote(f0=180.0, vowel='u', breath=0.2, seed=42))
+    b = render_vocal(VocalNote(f0=180.0, vowel='u', breath=0.2, seed=42))
+    assert_true(a == b, '相同 seed 的哼鸣样本应可复现')
+
+
+def test_vocal_sample_matrix_legal() -> None:
+    from galgame_toolkit.assets.sfx.vocal import EMOTIONS, VOWELS, build_vocal_samples
+
+    samples = build_vocal_samples()
+    assert_true(len(samples) >= 6, '样本矩阵应覆盖多个角色')
+    for name, note in samples:
+        assert_true(note.vowel in VOWELS, f'元音应合法: {name}')
+        assert_true(note.emotion in EMOTIONS, f'情绪应合法: {name}')
+        note.validate()
+
+
+def test_vocal_demo_wav_writes_samples() -> None:
+    import wave
+    from galgame_toolkit.assets.sfx.vocal import write_vocal_demo
+
+    with tempfile.TemporaryDirectory() as directory:
+        result = write_vocal_demo(directory)
+        assert_true(result.success, '哼鸣串照应落盘成功')
+        demo = Path(directory) / 'voice_demo.wav'
+        assert_true(demo.exists(), '应产出串烧 WAV')
+        with wave.open(str(demo), 'rb') as wav:
+            assert_true(wav.getnchannels() == 1, '应为单声道')
+            assert_true(wav.getsampwidth() == 2, '应为 16-bit PCM')
+        assert_true(result.note_count >= 6, '应落盘多个单音节样本')
+
 def test_catalog_registers_new_draft_and_vision_tools() -> None:
     import galgame_toolkit.toolbox as toolbox
     from galgame_toolkit.toolbox import catalog
@@ -6752,6 +6813,11 @@ def main() -> None:
         test_sfx_invalid_spec_fails_plainly,
         test_sfx_noise_seed_deterministic,
         test_catalog_registers_sfx_tools,
+        test_vocal_renders_in_range,
+        test_vocal_invalid_note_fails,
+        test_vocal_seed_deterministic,
+        test_vocal_sample_matrix_legal,
+        test_vocal_demo_wav_writes_samples,
         test_preset_pipelines_run_pure_data,
         test_toolkit_settings_roundtrip_and_validate,
         test_generator_backend_reads_settings_fallback,
