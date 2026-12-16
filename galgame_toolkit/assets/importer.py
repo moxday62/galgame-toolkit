@@ -5,11 +5,17 @@
 
 目录约定::
 
-    characters/<character_id>/<表情或差分键>.png   # 聚合到 portraits
+    characters/<character_id>/portraits/<差分键>.png    # 整图立绘差分
+    characters/<character_id>/outfits/<服装键>.png      # 服装差分
+    characters/<character_id>/expressions/<表情键>.png   # 表情差分
+    characters/<character_id>/<差分键>.png              # 兼容旧约定，归 portraits
     backgrounds/<id>.<图片扩展名>
     cg/<id>.<图片扩展名>
     ui/<id>.<图片扩展名>
     audio/<id>.<音频扩展名>
+
+角色素材按 ``<character_id>`` 聚合成一个素材包，包内按差分类型分桶；换立绘 / 表情
+属于后期美术加工，剧本层只产出对话框文本与角色指令，不绑定具体贴图。
 
 本模块只做文件系统扫描与登记，不解析像素、不拉起渲染或后端进程。
 """
@@ -39,18 +45,38 @@ def _scan_image_dir(directory: Path, bucket: dict[str, dict[str, Any]], default_
         }
 
 
+def _scan_image_bucket(directory: Path, base: Path) -> dict[str, str]:
+    """扫描单个差分目录，返回 ``{差分键: 相对 base 的 POSIX 路径}``。"""
+
+    collected: dict[str, str] = {}
+    if not directory.is_dir():
+        return collected
+    for image in sorted(directory.iterdir()):
+        if image.is_file() and image.suffix.lower() in IMAGE_EXTENSIONS:
+            collected[image.stem] = _rel(image, base)
+    return collected
+
+
 def _scan_characters(directory: Path, bucket: dict[str, dict[str, Any]]) -> None:
     if not directory.is_dir():
         return
+    root = directory.parent
     for sub in sorted(directory.iterdir()):
         if not sub.is_dir():
             continue
-        portraits: dict[str, str] = {}
-        for image in sorted(sub.iterdir()):
-            if image.is_file() and image.suffix.lower() in IMAGE_EXTENSIONS:
-                portraits[image.stem] = _rel(image, directory.parent)
-        if portraits:
-            bucket[sub.name] = {"name": sub.name, "portraits": portraits}
+        portraits = _scan_image_bucket(sub / "portraits", root)
+        outfits = _scan_image_bucket(sub / "outfits", root)
+        expressions = _scan_image_bucket(sub / "expressions", root)
+        # 兼容旧约定：图片直接平铺在角色目录下，归到 portraits。
+        if not (portraits or outfits or expressions):
+            portraits = _scan_image_bucket(sub, root)
+        if portraits or outfits or expressions:
+            entry: dict[str, Any] = {"name": sub.name, "portraits": portraits}
+            if outfits:
+                entry["outfits"] = outfits
+            if expressions:
+                entry["expressions"] = expressions
+            bucket[sub.name] = entry
 
 
 def _scan_audio(directory: Path, bucket: dict[str, dict[str, Any]]) -> None:
