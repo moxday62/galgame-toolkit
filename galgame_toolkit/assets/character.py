@@ -50,19 +50,24 @@ class CharacterLayer:
         render_mode: str | None = None,
         transparency: int | None = None,
         visible: bool = True,
-        **extra: Any,
+        extra: dict[str, Any] | None = None,
+        **extra_kwargs: Any,
     ) -> CharacterState:
         """上场 / 更新角色；已在场角色做字段级增量合并。
 
         未传的可选字段继承旧状态；``render_mode`` 缺省继承旧值，再缺省为
-        ``expression``。``transparency`` 越界夹到 0–100。
+        ``expression``。``transparency`` 越界夹到 0–100。``extra`` 为角色自定义
+        扩展属性；显式 ``extra`` 字典优先，其余额外关键字并入 extra。
         """
 
         old = self.characters.get(character_id)
         base = old or CharacterState(character_id=character_id)
 
         merged_extra = dict(base.extra)
-        merged_extra.update(extra)
+        if extra:
+            merged_extra.update(extra)
+        if extra_kwargs:
+            merged_extra.update(extra_kwargs)
 
         state = CharacterState(
             character_id=character_id,

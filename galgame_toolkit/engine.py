@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import json
 import time
 from dataclasses import dataclass, field
@@ -104,6 +105,20 @@ class GalGameEngine:
             self.state.set_var(key, value)
         for flag in self.script.initial_flags:
             self.state.add_flag(flag)
+
+    def _rebind_state(self) -> None:
+        """把各组件重新绑定到当前 ``self.state``。
+
+        ``load`` / ``restore`` 替换 state 对象后，router / triggers / history /
+        rollback 仍持有旧对象引用；不重绑会导致选项效果、条件判断、事件触发、
+        历史查看与回滚全部打到被丢弃的旧 state 上。这些组件除 ``state`` 外
+        没有需要随 state 重建的衍生缓存字段，因此直接回写引用即可。
+        """
+
+        self.router.state = self.state
+        self.triggers.state = self.state
+        self.history.state = self.state
+        self.rollback.state = self.state
 
     def register_plugin(self, plugin: EnginePlugin) -> None:
         plugin.attach(self)
@@ -218,11 +233,16 @@ class GalGameEngine:
         return self.jump(next_node)
 
     def _capture_scene(self) -> dict[str, Any]:
-        """采集进入节点前的演出层状态（背景 / 在场角色 / CG），供回滚恢复。"""
+        """采集进入节点前的演出层状态（背景 / 在场角色 / CG / 音频轨道），供回滚恢复。"""
 
         return {
             "background": self.background.current.path if self.background.current else None,
             "cg": self._frame_cg_state(),
+            "audio": {
+                "current_bgm": self.audio.current_bgm,
+                "current_se": self.audio.current_se,
+                "current_voice": self.audio.current_voice,
+            },
             "characters": [
                 {
                     "character_id": state.character_id,
@@ -234,6 +254,8 @@ class GalGameEngine:
                     "render_mode": state.render_mode,
                     "transparency": state.transparency,
                     "visible": state.visible,
+                    # 角色 extra 同样深拷贝，避免嵌套可变值与快照共享引用。
+                    "extra": copy.deepcopy(state.extra),
                 }
                 for state in self.characters.characters.values()
             ],
@@ -261,6 +283,7 @@ class GalGameEngine:
                 visible=cg_state.get("visible", True),
                 **cg_state.get("extra", {}),
             )
+        self.audio.restore_state(scene.get("audio"))
         self.characters.clear()
         for state in scene.get("characters", []):
             character_id = state.get("character_id")
@@ -276,6 +299,7 @@ class GalGameEngine:
                 render_mode=state.get("render_mode"),
                 transparency=state.get("transparency"),
                 visible=state.get("visible", True),
+                extra=state.get("extra", {}) or {},
             )
 
     def _sync_choice_groups(self, node: StoryNode) -> None:
@@ -447,13 +471,18 @@ class GalGameEngine:
         if "settings" in payload:
             self.settings = SettingsState.from_dict(payload["settings"])
         self.typewriter = TypewriterController.from_dict(payload.get("typewriter", {}))
-        # 先还原存档点演出层（背景 / 在场角色），再按当前节点重演叠加指令。
-        if "scene" in payload and payload["scene"] is not None:
+        # 先还原存档点演出层（背景 / 在场角色），再按当前节点重建导航状态。
+        has_scene = "scene" in payload and payload["scene"] is not None
+        if has_scene:
             self._restore_scene(payload["scene"])
+        # 重绑组件到新 state，并清空读档前的回滚栈：刚读档不应能回滚到旧进程节点。
+        self._rebind_state()
+        self.rollback.clear()
+        self._step_count = 0
+        if self.state.current_node:
+            self._restore_current_node(self.state.current_node, replay_scene=not has_scene)
         for plugin in self._plugins:
             plugin.on_load(str(path))
-        if self.state.current_node:
-            self.jump(self.state.current_node)
 
     def snapshot(self) -> dict[str, Any]:
         """导出引擎可还原快照，不含插件私有状态。"""
@@ -468,10 +497,44 @@ class GalGameEngine:
             self.settings = SettingsState.from_dict(snapshot["settings"])
         self.dialogue = DialoguePresenter(type_speed=self.settings.text_speed)
         self.typewriter = TypewriterController.from_dict(snapshot.get("typewriter", {}))
-        if snapshot.get("scene") is not None:
+        has_scene = snapshot.get("scene") is not None
+        if has_scene:
             self._restore_scene(snapshot["scene"])
+        self._rebind_state()
         if self.state.current_node:
-            self.current_node = self.script.get(self.state.current_node)
+            self._restore_current_node(self.state.current_node, replay_scene=not has_scene)
+
+    def _restore_current_node(self, node_id: str, replay_scene: bool = False) -> None:
+        """读档 / 回滚快照后重建当前节点的导航状态，不重演跳转副作用。
+
+        与 :meth:`jump` 不同：这里不 ``push`` 回滚栈、不重复 ``append_history``、
+        不重复结算 ``effects_before / effects / effects_after``，打字机沿用存档恢复值。
+
+        演出层（背景 / CG / 角色）的权威状态由 :meth:`_restore_scene` 从存档快照恢复，
+        本方法默认**不再重放节点初始指令**，否则会把节点内做过的换装、换表情、移动、
+        退场、隐藏 CG、换背景覆盖回节点入口配置。仅当存档缺 ``scene`` 字段（旧存档兼容）
+        时，``replay_scene=True`` 才按节点指令兜底叠加一次演出。
+        """
+
+        node = self.script.get(node_id)
+        self.current_node = node
+        self._sync_choice_groups(node)
+        self.choice_layout.selected_index = 0
+
+        if not replay_scene:
+            return
+
+        # 旧存档兜底：没有 scene 快照时，按节点初始指令重建一次演出。
+        if node.background:
+            self.background.set(node.background)
+        self._apply_node_cg(node)
+        for exit_id in node.meta.get("exit_characters", []) or []:
+            self.characters.exit(exit_id)
+        if node.character:
+            self.characters.show(**node.character)
+        for character in node.characters:
+            self.characters.show(**character)
+        # 声音指令是否在读档后重放由上层决定；这里只恢复静态演出，不重播 BGM/SE/语音。
 
     def export_state(self) -> dict[str, Any]:
         return {
@@ -511,7 +574,9 @@ class GalGameEngine:
             "layer": self.cg.current.layer,
             "scale": self.cg.current.scale,
             "visible": self.cg.current.visible,
-            "extra": dict(self.cg.current.extra),
+            # 深拷贝 extra：嵌套可变值（列表 / 字典）不与快照共享引用，
+            # 回滚 / 读档后修改运行态不会串改存档快照。
+            "extra": copy.deepcopy(self.cg.current.extra),
         }
 
     def _to_frame(

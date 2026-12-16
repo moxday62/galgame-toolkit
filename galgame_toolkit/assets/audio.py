@@ -57,6 +57,19 @@ class AudioManager:
             "voice_volume": self.voice_volume,
         }
 
+    def restore_state(self, state: dict[str, Any] | None) -> None:
+        """从快照还原轨道指向；音量属全局设置，不在此覆盖。
+
+        BGM 是持续轨道，恢复到进入前曲目；SE / 语音为瞬发音效，只回写记录指向，
+        不在回滚 / 读档时重播。
+        """
+
+        if not state:
+            return
+        self.current_bgm = state.get("current_bgm")
+        self.current_se = state.get("current_se")
+        self.current_voice = state.get("current_voice")
+
     @classmethod
     def default(cls, logger: Any | None = None) -> "AudioManager":
         return cls(logger=logger)

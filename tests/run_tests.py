@@ -411,6 +411,48 @@ def test_rollback_restores_cg_layer() -> None:
     engine.rollback_one()
     assert_true(engine.cg.current is None, "回滚应撤除上一节点插入的 CG")
 
+def test_rollback_restores_bgm() -> None:
+    script = StoryScript.from_dict([
+        {"id": "a", "text": "无BGM", "next": "b"},
+        {"id": "b", "text": "插BGM", "bgm": "bgm_b", "next": "end"},
+        {"id": "end", "text": "结束", "ending": "clear"},
+    ])
+    engine = GalGameEngine(script)
+    engine.start("a")
+    engine.jump("b")
+    assert_true(engine.audio.current_bgm == "bgm_b", "进入 BGM 节点应记录曲目")
+    engine.rollback_one()
+    assert_true(engine.audio.current_bgm is None, "回滚应撤销到进入前 BGM")
+
+def test_snapshot_restores_audio_tracks() -> None:
+    script = StoryScript.from_dict([
+        {"id": "a", "text": "带音轨", "bgm": "bgm_a", "se": "click",
+         "voice": "line_01", "next": "end"},
+        {"id": "end", "text": "结束", "ending": "clear"},
+    ])
+    engine = GalGameEngine(script)
+    engine.start("a")
+    snapshot = engine.snapshot()
+    restored = GalGameEngine(script)
+    restored.restore(snapshot)
+    assert_true(restored.audio.current_bgm == "bgm_a", "快照应还原 BGM")
+    assert_true(restored.audio.current_se == "click", "快照应还原 SE 记录")
+    assert_true(restored.audio.current_voice == "line_01", "快照应还原语音记录")
+
+def test_snapshot_cg_extra_is_deep_copy() -> None:
+    """快照对 CG extra 深拷贝：运行态改嵌套可变值不串改快照。"""
+    script = StoryScript.from_dict([
+        {"id": "a", "text": "CG", "cg": "bridge",
+         "cg_state": {"extra": {"tags": ["warm"]}}, "next": "end"},
+        {"id": "end", "text": "结束", "ending": "clear"},
+    ])
+    engine = GalGameEngine(script)
+    engine.start("a")
+    snapshot = engine.snapshot()
+    engine.cg.current.extra["tags"].append("live")
+    assert_true(snapshot["scene"]["cg"]["extra"]["tags"] == ["warm"],
+                "快照 CG extra 应深拷贝，不被运行态污染")
+
 def test_snapshot_restores_cg_layer() -> None:
     script = StoryScript.from_dict([
         {"id": "a", "text": "带CG", "cg": "memory_bridge", "next": "end"},
@@ -715,6 +757,206 @@ def test_engine_save_load() -> None:
         assert_true(scene.characters[0].character_id == "luna", "读档后场景应恢复当前角色")
         assert_true(scene.dialogue_box.background_path is None, "读档后对话框路径应来自设置")
         assert_true(restored.typewriter.state.text == "你真开朗。", "读档后打字机应恢复当前台词")
+
+
+def test_load_rebinds_components_to_new_state() -> None:
+    """读档后 router / triggers / history / rollback 应指向新 state。"""
+
+    with tempfile.TemporaryDirectory() as directory:
+        engine = GalGameEngine(build_script())
+        engine.start("start")
+        engine.choose(0)
+        save_path = Path(directory) / "progress.json"
+        engine.save(save_path)
+
+        restored = GalGameEngine(build_script())
+        restored.load(save_path)
+
+        assert_true(restored.router.state is restored.state, "读档后 router 应指向新 state")
+        assert_true(restored.triggers.state is restored.state, "读档后 triggers 应指向新 state")
+        assert_true(restored.history.state is restored.state, "读档后 history 应指向新 state")
+        assert_true(restored.rollback.state is restored.state, "读档后 rollback 应指向新 state")
+
+
+def test_load_does_not_replay_jump_side_effects() -> None:
+    """读档不应重演跳转副作用：不污染回滚栈、不重复记历史、不重复结算效果。"""
+
+    with tempfile.TemporaryDirectory() as directory:
+        engine = GalGameEngine(build_script())
+        engine.state.set_var("player_name", "主角")
+        engine.start("start")
+        engine.choose(0)  # affection +2，进入 warm
+        save_path = Path(directory) / "progress.json"
+        engine.save(save_path)
+
+        restored = GalGameEngine(build_script())
+        restored.load(save_path)
+
+        assert_true(
+            not restored.rollback.can_rollback(), "刚读档不应有可回滚历史"
+        )
+        assert_true(
+            len(restored.state.history) == 2, "读档后历史应与存档点一致，不重复追加"
+        )
+        assert_true(
+            restored.state.get_var("affection") == 2, "读档不应重复结算节点效果"
+        )
+        assert_true(
+            restored.typewriter.state.text == "你真开朗。",
+            "读档后打字机应沿用存档恢复的台词，不从头重打",
+        )
+
+
+def test_load_continues_playing_after_restore() -> None:
+    """读档后接着游玩：选项效果、节点跳转应打到新 state。"""
+
+    with tempfile.TemporaryDirectory() as directory:
+        # start 节点第一选项进入 warm（affection +2）；warm 无选项，next -> end。
+        engine = GalGameEngine(build_script())
+        engine.start("start")
+        engine.choose(0)
+        save_path = Path(directory) / "progress.json"
+        engine.save(save_path)
+
+        restored = GalGameEngine(build_script())
+        restored.load(save_path)
+        # 回到 warm 节点后继续推进到 end
+        restored.next()
+        assert_true(restored.state.current_node == "end", "读档后继续推进应进入 end 节点")
+        assert_true(restored.state.get_var("affection") == 2, "继续游玩不应丢失已结算的好感度")
+
+
+def test_snapshot_rebind_and_choice_groups() -> None:
+    """restore 快照同样重绑组件，并同步当前节点选项组。"""
+
+    script = StoryScript.from_dict([
+        {"id": "a", "text": "初见", "background": "bg_a",
+         "choices": [{"text": "打招呼", "next": "b", "effects": {"affection": 3}}], "next": "b"},
+        {"id": "b", "text": "继续", "next": "end"},
+        {"id": "end", "text": "结束", "ending": "clear"},
+    ])
+    engine = GalGameEngine(script)
+    engine.start("a")
+    snapshot = engine.snapshot()
+
+    restored = GalGameEngine(script)
+    restored.restore(snapshot)
+
+    assert_true(restored.router.state is restored.state, "快照还原后 router 应指向新 state")
+    assert_true(restored.history.state is restored.state, "快照还原后 history 应指向新 state")
+    assert_true(restored.current_node is not None and restored.current_node.id == "a",
+                "快照还原后应定位到原节点")
+    assert_true(restored._choice_groups and restored._choice_group_index == 0,
+                "快照还原后应重建并同步选项组")
+
+
+def test_load_preserves_in_node_visual_changes() -> None:
+    """节点内改姿势/位置/背景/退场/隐藏 CG，存档读档后应与存档时一致。
+
+    回归「读档重放节点指令把存档点演出层覆盖回节点入口配置」。
+    """
+
+    with tempfile.TemporaryDirectory() as directory:
+        script = StoryScript.from_dict([
+            {"id": "b", "text": "场景乙", "background": "bg_b",
+             "character": {"character_id": "hero", "position": "center", "expression": "smile"},
+             "cg": "cg_b", "next": "end"},
+            {"id": "end", "text": "结束", "ending": "clear"},
+        ])
+        engine = GalGameEngine(script)
+        engine.start("b")
+        # 节点内做的演出修改：换站位/姿势/表情、换背景、退场、隐藏 CG
+        engine.characters.show("hero", position="left", pose="angry", expression="angry")
+        engine.background.set("bg_custom")
+        engine.cg.hide()
+        save_path = Path(directory) / "progress.json"
+        engine.save(save_path)
+
+        restored = GalGameEngine(script)
+        restored.load(save_path)
+
+        hero = restored.characters.characters["hero"]
+        assert_true(hero.position == "left", "读档应保留节点内改的站位")
+        assert_true(hero.pose == "angry", "读档应保留节点内改的姿势")
+        assert_true(hero.expression == "angry", "读档应保留节点内改的表情")
+        assert_true(restored.background.current.path == "bg_custom", "读档应保留节点内换的背景")
+        assert_true(restored.cg.current is None, "读档应保留节点内隐藏的 CG")
+
+
+def test_snapshot_preserves_in_node_visual_changes() -> None:
+    """快照往返同样保留节点内演出修改。"""
+
+    script = StoryScript.from_dict([
+        {"id": "b", "text": "场景乙", "background": "bg_b",
+         "character": {"character_id": "hero", "position": "center", "expression": "smile"},
+         "next": "end"},
+        {"id": "end", "text": "结束", "ending": "clear"},
+    ])
+    engine = GalGameEngine(script)
+    engine.start("b")
+    engine.characters.show("hero", position="right", pose="crossed", outfit="casual")
+    engine.background.set("bg_night")
+    snapshot = engine.snapshot()
+
+    restored = GalGameEngine(script)
+    restored.restore(snapshot)
+
+    hero = restored.characters.characters["hero"]
+    assert_true(hero.position == "right", "快照应保留节点内站位")
+    assert_true(hero.pose == "crossed", "快照应保留节点内姿势")
+    assert_true(hero.outfit == "casual", "快照应保留节点内服装")
+    assert_true(restored.background.current.path == "bg_night", "快照应保留节点内背景")
+
+
+def test_load_round_trips_character_extra() -> None:
+    """角色自定义 extra 字段存档读档后保持顶层键，不嵌套成 extra.extra。"""
+
+    with tempfile.TemporaryDirectory() as directory:
+        script = StoryScript.from_dict([
+            {"id": "b", "text": "场景乙", "background": "bg_b",
+             "character": {"character_id": "hero", "position": "center", "expression": "smile"},
+             "next": "end"},
+            {"id": "end", "text": "结束", "ending": "clear"},
+        ])
+        engine = GalGameEngine(script)
+        engine.start("b")
+        engine.characters.show("hero", mood="happy", outfit_id=7)
+        save_path = Path(directory) / "progress.json"
+        engine.save(save_path)
+
+        restored = GalGameEngine(script)
+        restored.load(save_path)
+        hero = restored.characters.characters["hero"]
+        assert_true(hero.extra == {"mood": "happy", "outfit_id": 7},
+                    f"读档后角色 extra 应保持顶层键，实际：{hero.extra}")
+
+        # 连续存读第二次，extra 不应再多加一层嵌套
+        restored.save(save_path)
+        again = GalGameEngine(script)
+        again.load(save_path)
+        hero2 = again.characters.characters["hero"]
+        assert_true(hero2.extra == {"mood": "happy", "outfit_id": 7},
+                    f"连续存读两次后 extra 不应变形，实际：{hero2.extra}")
+
+
+def test_snapshot_round_trips_character_extra() -> None:
+    """快照往返同样保留角色 extra，不嵌套。"""
+
+    script = StoryScript.from_dict([
+        {"id": "b", "text": "场景乙", "background": "bg_b",
+         "character": {"character_id": "hero", "position": "center"}, "next": "end"},
+        {"id": "end", "text": "结束", "ending": "clear"},
+    ])
+    engine = GalGameEngine(script)
+    engine.start("b")
+    engine.characters.show("hero", mood="proud", tags=["a", "b"])
+    snapshot = engine.snapshot()
+
+    restored = GalGameEngine(script)
+    restored.restore(snapshot)
+    hero = restored.characters.characters["hero"]
+    assert_true(hero.extra == {"mood": "proud", "tags": ["a", "b"]},
+                f"快照还原后 extra 应保持顶层键，实际：{hero.extra}")
 
 
 def test_rollback_manager() -> None:
@@ -6188,6 +6430,9 @@ def main() -> None:
         test_snapshot_restores_scene_layer,
         test_rollback_restores_cg_layer,
         test_snapshot_restores_cg_layer,
+        test_snapshot_cg_extra_is_deep_copy,
+        test_rollback_restores_bgm,
+        test_snapshot_restores_audio_tracks,
         test_choice_conditions_hide_unavailable_branches,
         test_node_condition_fallback_node_is_used,
         test_constant_expression_condition_detected,
@@ -6205,6 +6450,14 @@ def main() -> None:
         test_missing_node,
         test_save_index,
         test_engine_save_load,
+        test_load_rebinds_components_to_new_state,
+        test_load_does_not_replay_jump_side_effects,
+        test_load_continues_playing_after_restore,
+        test_snapshot_rebind_and_choice_groups,
+        test_load_preserves_in_node_visual_changes,
+        test_snapshot_preserves_in_node_visual_changes,
+        test_load_round_trips_character_extra,
+        test_snapshot_round_trips_character_extra,
         test_rollback_manager,
         test_history_viewer,
         test_variable_dictionary,
