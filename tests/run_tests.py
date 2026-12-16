@@ -1628,6 +1628,125 @@ def test_p1_6_backfill_pairs_ordered_and_keeps_speaker() -> None:
     annotator._backfill([section2], [annotation2])
     assert_true(section2.dialogues[0].speaker == "甲", "空 speaker 不应清空已有归属")
 
+
+def test_llm_annotator_prompt_injection_window() -> None:
+    import json as _json
+    from galgame_toolkit.story_builder import (
+        LlmAnnotator,
+        LlmConfig,
+        NovelParser,
+        OpenAiCompatibleClient,
+    )
+
+    payload = {
+        "sections": [
+            {
+                "section_id": "section_001",
+                "dialogues": [{"speaker": "林晚", "text": "你好。"}],
+                "characters": [],
+                "scenes": [],
+                "choices": [],
+            }
+        ]
+    }
+    captured: list[dict] = []
+
+    def transport(request: dict) -> dict:
+        captured.append(request)
+        return {"choices": [{"message": {"content": _json.dumps(payload, ensure_ascii=False)}}]}
+
+    config = LlmConfig(endpoint="http://127.0.0.1", api_key="test-key", model="mock")
+    client = OpenAiCompatibleClient(config=config, transport=transport)
+
+    # system_prompt 覆盖默认系统提示词。
+    annotator = LlmAnnotator(client=client, system_prompt="CUSTOM_ANNOTATOR_SYS")
+    doc = NovelParser().parse_text("第一章 开端\n林晚说：“你好。”\n", "占位")
+    annotator.annotate(doc.sections)
+    messages = captured[-1]["messages"]
+    assert_true(
+        any(m["role"] == "system" and "CUSTOM_ANNOTATOR_SYS" in m["content"] for m in messages),
+        "注入的 system_prompt 应进入标注报文",
+    )
+
+    # message_builder 整体替换报文构造。
+    annotator2 = LlmAnnotator(
+        client=client,
+        message_builder=lambda sections: [{"role": "system", "content": "BUILDER_REPLACED"}],
+    )
+    annotator2.annotate(doc.sections)
+    messages2 = captured[-1]["messages"]
+    assert_true(
+        messages2[0]["content"] == "BUILDER_REPLACED",
+        "message_builder 应整体替换报文",
+    )
+
+
+def test_llm_reviewer_criteria_and_prompt_injection_window() -> None:
+    import json as _json
+    from galgame_toolkit.story_builder import (
+        DraftChapter,
+        LlmConfig,
+        LlmReviewer,
+        OpenAiCompatibleClient,
+        ScriptDraft,
+    )
+    from galgame_toolkit.story_builder.scriptline import ScriptLine
+
+    payload = {
+        "reviews": [
+            {"line_id": "d__000", "status": "confirmed", "notes": "ok", "suggested": {}, "criteria": []}
+        ]
+    }
+
+    captured: list[dict] = []
+
+    def transport(request: dict) -> dict:
+        captured.append(request)
+        return {"choices": [{"message": {"content": _json.dumps(payload, ensure_ascii=False)}}]}
+
+    config = LlmConfig(endpoint="http://127.0.0.1", api_key="test-key", model="mock")
+    client = OpenAiCompatibleClient(config=config, transport=transport)
+
+    custom_criteria = [{"key": "short_name", "label": "短名优先", "hint": "短称谓也应保留"}]
+    reviewer = LlmReviewer(client=client, criteria=custom_criteria)
+    draft = ScriptDraft(
+        title="审查例",
+        chapters=[DraftChapter(
+            chapter_id="p1",
+            title="第一章",
+            lines=[ScriptLine(line_id="d__000", line_type="dialogue", speaker="甲", text="台词一")],
+        )],
+    )
+    review_pass = reviewer.review(draft)
+    assert_true(review_pass.criteria == custom_criteria, "注入准则应进入审查记录")
+    messages = captured[-1]["messages"]
+    assert_true(
+        any(m["role"] == "system" and "短名优先" in m["content"] for m in messages),
+        "准则 label 应派生进审查系统提示词",
+    )
+
+    # system_prompt 覆盖派生提示词。
+    reviewer2 = LlmReviewer(client=client, system_prompt="CUSTOM_REVIEW_SYS")
+    reviewer2.review(draft)
+    messages2 = captured[-1]["messages"]
+    assert_true(
+        any(m["role"] == "system" and m["content"] == "CUSTOM_REVIEW_SYS" for m in messages2),
+        "system_prompt 应覆盖派生提示词",
+    )
+
+
+def test_model_name_validation_thresholds_are_parameterized() -> None:
+    from galgame_toolkit.story_builder import is_valid_model_name
+
+    assert_true(is_valid_model_name("A", min_length=1), "放宽下限后单字符名应通过")
+    assert_true(not is_valid_model_name("A"), "默认下限 2 时单字符名应拒绝")
+    long_name = "abcdefghijklmnopqrst"
+    assert_true(is_valid_model_name(long_name, max_length=20), "放宽上限后长译名应通过")
+    assert_true(not is_valid_model_name(long_name), "默认上限 12 时长名应拒绝")
+    assert_true(is_valid_model_name("12", require_alpha=False), "关闭字母要求后纯数字编号应通过")
+    assert_true(not is_valid_model_name("12"), "默认要求含字母字符时纯数字应拒绝")
+
+
 def test_scriptline_roundtrip_and_type_validation() -> None:
     from galgame_toolkit.story_builder import (
         EXAMPLE_SCRIPT_LINE,
@@ -5853,6 +5972,9 @@ def main() -> None:
         test_p0_4_model_output_null_and_bad_types_safe,
         test_p1_5_model_name_rejects_adhesive_phrases,
         test_p1_6_backfill_pairs_ordered_and_keeps_speaker,
+        test_llm_annotator_prompt_injection_window,
+        test_llm_reviewer_criteria_and_prompt_injection_window,
+        test_model_name_validation_thresholds_are_parameterized,
         test_scriptline_roundtrip_and_type_validation,
         test_choice_line_roundtrip_keeps_branch,
         test_rule_fallback_emits_no_choice_lines,

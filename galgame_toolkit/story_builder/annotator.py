@@ -41,7 +41,7 @@ import json
 import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Callable
 
 from .brief import (
     DEFAULT_ACTION_VERBS,
@@ -57,6 +57,14 @@ from .scriptline import LINE_CHOICE, is_valid_line_type
 from .source import DialogueLine, SourceSection
 
 logger = logging.getLogger(__name__)
+
+#: 默认标注系统提示词；接入方换语种 / 协议 / 提示词策略时可在构造时覆盖。
+DEFAULT_ANNOTATOR_SYSTEM = (
+    "你是小说改编 Galgame 剧本的标注助手。按章节归组完成台词归属、"
+    "角色抽取与场景抽取，只输出约定的 JSON。归属不确定的台词 speaker "
+    "留空字符串，不要伪造角色名；角色名须为可读称谓（2–12 字符，含字母"
+    "或文字），不要把叙述词、状语、动作短语当成角色。"
+)
 
 
 # ---------- 模型原始输出契约（供适配器映射到中间结构） ----------
@@ -134,11 +142,15 @@ def is_valid_model_name(
     stop_chars: set[str] | None = None,
     speech_adverbs: tuple[str, ...] | list[str] | None = None,
     action_verbs: tuple[str, ...] | list[str] | None = None,
+    min_length: int = 2,
+    max_length: int = 12,
+    require_alpha: bool = True,
 ) -> bool:
     """模型产出的角色名合法性校验：长度、文字字符、停用字、叙事词与状语/动作短语过滤。
 
     与规则抽取口径保持一致：除停用字与叙事词外，还剔除状语副词、动作动词短语及
-    「地/得/的」结尾的粘连片段；其他语种可在调用时传入覆盖后的词表。
+    「地/得/的」结尾的粘连片段；其他语种可在调用时传入覆盖后的词表。长度上下限与
+    「须含字母/文字字符」开关也可参数化，适配短名、外来译名或非文字编号等场景。
     """
 
     narrative_words = narrative_words if narrative_words is not None else DEFAULT_NARRATIVE_WORDS
@@ -147,9 +159,9 @@ def is_valid_model_name(
     verbs = tuple(action_verbs) if action_verbs is not None else DEFAULT_ACTION_VERBS
     if not name or name in narrative_words:
         return False
-    if not (2 <= len(name) <= 12):
+    if not (min_length <= len(name) <= max_length):
         return False
-    if not any(ch.isalpha() for ch in name):
+    if require_alpha and not any(ch.isalpha() for ch in name):
         return False
     if any(ch in stop_chars for ch in name):
         return False
@@ -205,15 +217,41 @@ class LlmAnnotator(TextAnnotator):
     模型可在 ``lines`` 里直接产出结构化剧本行（动作 / 神态 / OS / 环境 / 姿势 /
     选项），经 :class:`AnnotationResult.structured_lines` 带回草稿；规则行只做
     补缺兜底。``choices`` 为兼容契约位，统一转成 ``choice`` 剧本行并入。
+
+    注入窗口（均为可选，不传走默认模板与默认校验口径）：
+
+    - ``system_prompt``：覆盖默认系统提示词；``message_builder``：整体替换报文
+      构造（返回 OpenAI 风格 ``messages`` 列表），便于换语种 / 协议 / 提示词策略；
+    - ``name_min_length`` / ``name_max_length`` / ``require_alpha`` 与名词表
+      覆盖项，用于调整角色名合法性校验口径，适配短名、外来译名等场景。
     """
 
     def __init__(
         self,
         client: OpenAiCompatibleClient | None = None,
         extractor: BriefExtractor | None = None,
+        *,
+        system_prompt: str | None = None,
+        message_builder: Callable[[list[SourceSection]], list[dict[str, Any]]] | None = None,
+        name_min_length: int = 2,
+        name_max_length: int = 12,
+        require_alpha: bool = True,
+        name_narrative_words: set[str] | None = None,
+        name_stop_chars: set[str] | None = None,
+        name_speech_adverbs: tuple[str, ...] | list[str] | None = None,
+        name_action_verbs: tuple[str, ...] | list[str] | None = None,
     ) -> None:
         self._client = client or OpenAiCompatibleClient()
         self._extractor = extractor or BriefExtractor()
+        self._system_prompt = system_prompt
+        self._message_builder = message_builder
+        self._name_min_length = name_min_length
+        self._name_max_length = name_max_length
+        self._require_alpha = require_alpha
+        self._name_narrative_words = name_narrative_words
+        self._name_stop_chars = name_stop_chars
+        self._name_speech_adverbs = name_speech_adverbs
+        self._name_action_verbs = name_action_verbs
 
     def annotate(self, sections: list[SourceSection]) -> AnnotationResult:
         if self._client is None or not self._client.has_credentials():
@@ -269,16 +307,16 @@ class LlmAnnotator(TextAnnotator):
 
     # ---------- 报文构造与解析 ----------
 
-    @staticmethod
-    def _build_messages(sections: list[SourceSection]) -> list[dict[str, Any]]:
-        """构造标注请求消息：系统约束 + 各章节原文与输出结构要求。"""
+    def _build_messages(self, sections: list[SourceSection]) -> list[dict[str, Any]]:
+        """构造标注请求消息：系统约束 + 各章节原文与输出结构要求。
 
-        system = (
-            "你是小说改编 Galgame 剧本的标注助手。按章节归组完成台词归属、"
-            "角色抽取与场景抽取，只输出约定的 JSON。归属不确定的台词 speaker "
-            "留空字符串，不要伪造角色名；角色名须为可读称谓（2–12 字符，含字母"
-            "或文字），不要把叙述词、状语、动作短语当成角色。"
-        )
+        注入 ``message_builder`` 时整体委托；否则用默认模板，系统提示词可被
+        ``system_prompt`` 覆盖。
+        """
+
+        if self._message_builder is not None:
+            return self._message_builder(sections)
+        system = self._system_prompt or DEFAULT_ANNOTATOR_SYSTEM
         blocks: list[str] = []
         for section in sections:
             blocks.append(
@@ -517,7 +555,16 @@ class LlmAnnotator(TextAnnotator):
 
             for model_char in annotation.characters:
                 name = model_char.name.strip()
-                if not is_valid_model_name(name):
+                if not is_valid_model_name(
+                    name,
+                    narrative_words=self._name_narrative_words,
+                    stop_chars=self._name_stop_chars,
+                    speech_adverbs=self._name_speech_adverbs,
+                    action_verbs=self._name_action_verbs,
+                    min_length=self._name_min_length,
+                    max_length=self._name_max_length,
+                    require_alpha=self._require_alpha,
+                ):
                     continue
                 character_id = BriefExtractor._slug(name)
                 if character_id in characters:

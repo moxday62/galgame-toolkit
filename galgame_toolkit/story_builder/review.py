@@ -27,7 +27,7 @@ from __future__ import annotations
 import json
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Callable
 
 from .draft import ScriptDraft
 from .llm_client import LlmClientError, OpenAiCompatibleClient
@@ -352,10 +352,26 @@ class LlmReviewer(ScriptReviewer):
     - ``confirmed`` 通过保留原行；``changed`` 按 ``suggested`` 改判（仅可覆盖行字段）；
     - ``rejected`` 不采纳剔除；``pending`` 存疑交人工复核；
     - 模型编造的不存在 ``line_id`` 不予登记。
+
+    注入窗口（均为可选，不传走默认准则与默认模板）：
+
+    - ``criteria``：覆盖审查准则表；审查提示词由该表派生，避免准则与提示词脱钩；
+    - ``system_prompt``：覆盖默认系统提示词；``message_builder``：整体替换报文
+      构造（返回 OpenAI 风格 ``messages`` 列表），便于换语种 / 协议 / 提示词策略。
     """
 
-    def __init__(self, client: OpenAiCompatibleClient | None = None) -> None:
+    def __init__(
+        self,
+        client: OpenAiCompatibleClient | None = None,
+        *,
+        criteria: list[dict[str, str]] | None = None,
+        system_prompt: str | None = None,
+        message_builder: Callable[[ScriptDraft], list[dict[str, Any]]] | None = None,
+    ) -> None:
         self._client = client or OpenAiCompatibleClient()
+        self._criteria = list(criteria) if criteria is not None else list(REVIEW_CRITERIA)
+        self._system_prompt = system_prompt
+        self._message_builder = message_builder
 
     def review(self, draft: ScriptDraft) -> ReviewPass:
         if self._client is None or not self._client.has_credentials():
@@ -367,7 +383,11 @@ class LlmReviewer(ScriptReviewer):
         raw = self._client.chat(messages)
         reviews = self._parse_reviews(raw)
 
-        review_pass = ReviewPass(draft_title=draft.title, reviewer_kind="model")
+        review_pass = ReviewPass(
+            draft_title=draft.title,
+            reviewer_kind="model",
+            criteria=self._criteria,
+        )
         known_ids = {line.line_id for line in draft.all_lines()}
         for item in reviews:
             if not isinstance(item, dict):
@@ -395,18 +415,30 @@ class LlmReviewer(ScriptReviewer):
 
     # ---------- 报文构造与解析 ----------
 
-    @staticmethod
-    def _build_messages(draft: ScriptDraft) -> list[dict[str, Any]]:
-        """构造审查请求消息：审查原则 + 剧本逐行清单与输出结构。"""
+    def _default_system_prompt(self) -> str:
+        """由注入的准则表派生系统提示词，保证准则与提示词不脱钩。"""
 
-        system = (
-            "你是 Galgame 剧本审查助手。按剧本情景表达逐条复核结构化行："
-            "台词须为角色口头说出，旁白只做场景 / 情节交代，动作 / 神态 / OS "
-            "拆成独立行并挂角色，归属须符合上下文。状态取值：confirmed 通过；"
-            "changed 需改判并在 suggested 写允许字段；rejected 不采纳剔除；"
-            "pending 存疑待人工。suggested 只能含 line_type / speaker / text / "
-            "parenthetical / target。"
+        principles = "；".join(
+            f"{item.get('label', '')}（{item.get('hint', '')}）"
+            for item in self._criteria
         )
+        return (
+            "你是 Galgame 剧本审查助手。按剧本情景表达逐条复核结构化行："
+            f"{principles}。状态取值：confirmed 通过；changed 需改判并在 suggested "
+            "写允许字段；rejected 不采纳剔除；pending 存疑待人工。suggested 只能含 "
+            "line_type / speaker / text / parenthetical / target。"
+        )
+
+    def _build_messages(self, draft: ScriptDraft) -> list[dict[str, Any]]:
+        """构造审查请求消息：审查原则 + 剧本逐行清单与输出结构。
+
+        注入 ``message_builder`` 时整体委托；否则用默认模板，系统提示词可被
+        ``system_prompt`` 覆盖，准则条目由注入的 ``criteria`` 派生进提示词。
+        """
+
+        if self._message_builder is not None:
+            return self._message_builder(draft)
+        system = self._system_prompt or self._default_system_prompt()
         lines: list[str] = []
         for line in draft.all_lines():
             parenthetical = f"（{line.parenthetical}）" if line.parenthetical else ""

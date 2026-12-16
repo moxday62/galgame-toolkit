@@ -144,6 +144,11 @@ client = OpenAiCompatibleClient(LlmConfig(endpoint="http://127.0.0.1:8000/v1",
 annotator = LlmAnnotator(client=client)
 ```
 
+标注器另留可选注入窗口（均为关键字参数，不传走默认模板与默认校验口径）：
+
+- `system_prompt`：覆盖默认系统提示词；`message_builder`：整体替换报文构造（返回 OpenAI 风格 `messages` 列表），便于换语种 / 协议 / 提示词策略；
+- `name_min_length` / `name_max_length` / `require_alpha` 与名词表覆盖项（`name_narrative_words` 等）：调整角色名合法性校验口径，适配短名、外来译名或非文字编号。
+
 只有协议报文与 OpenAI 兼容协议不同时，才需要自写 `TextAnnotator`：
 
 ```python
@@ -189,6 +194,11 @@ class MyLlmReviewer(ScriptReviewer):
 ```
 
 注入：`review_script_draft(draft, reviewer=MyLlmReviewer())`。
+
+内置 `LlmReviewer` 另留可选注入窗口（关键字参数，不传走默认准则与默认模板）：
+
+- `criteria`：覆盖审查准则表；审查提示词由该表派生，避免准则与提示词脱钩；
+- `system_prompt`：覆盖默认系统提示词；`message_builder`：整体替换报文构造（返回 OpenAI 风格 `messages` 列表）。
 
 ### 6.3 直接构造剧本（绕开解析 / 标注）
 
