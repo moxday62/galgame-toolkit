@@ -1918,6 +1918,62 @@ def test_adapter_applies_line_targets_to_node() -> None:
     assert_true(main.character["pose"] == "crossed_arms", "pose 槽位应透传节点角色卡")
 
 
+def test_adapter_multi_character_cards_with_position_and_mode() -> None:
+    from galgame_toolkit.story_builder import DraftChapter, ScriptDraft
+    from galgame_toolkit.story_builder.scriptline import ScriptLine
+
+    draft = ScriptDraft(
+        title="多人在场",
+        characters=[
+            {"character_id": "lin_jia", "name": "林甲"},
+            {"character_id": "yun_er", "name": "云儿"},
+        ],
+        chapters=[DraftChapter(
+            chapter_id="p1", title="第一章",
+            lines=[
+                ScriptLine(line_id="a__000", line_type="action", speaker="林甲", text="起身",
+                    target={"character_id": "lin_jia", "position": "left",
+                            "render_mode": "portrait", "portrait": "smile"}),
+                ScriptLine(line_id="a__001", line_type="action", speaker="云儿", text="驻足",
+                    target={"character_id": "yun_er", "position": "right", "expression": "smile"}),
+                ScriptLine(line_id="d__000", line_type="dialogue", speaker="林甲", text="走吧。"),
+            ],
+        )],
+    )
+    result = NovelAdapter().adapt(draft.to_outline())
+    main = result.script.nodes["p1"]
+    all_cards = [main.character] + main.characters
+    ids = [card["character_id"] for card in all_cards]
+    assert_true(set(ids) == {"lin_jia", "yun_er"}, f"两人都应上角色卡: {ids}")
+    left = next(card for card in all_cards if card["character_id"] == "lin_jia")
+    assert_true(left["position"] == "left", "站位应由模型指令透传")
+    assert_true(left["render_mode"] == "portrait", "应切换整图立绘模式")
+    assert_true(left["portrait"] == "smile", "立绘差分键应透传")
+
+
+def test_adapter_registers_exit_characters() -> None:
+    from galgame_toolkit.story_builder import DraftChapter, ScriptDraft
+    from galgame_toolkit.story_builder.scriptline import ScriptLine
+
+    draft = ScriptDraft(
+        title="退场",
+        characters=[{"character_id": "lin_jia", "name": "林甲"}],
+        chapters=[DraftChapter(
+            chapter_id="p1", title="第一章",
+            lines=[
+                ScriptLine(line_id="a__000", line_type="action", speaker="林甲", text="退下",
+                    target={"character_id": "lin_jia", "exit": True}),
+                ScriptLine(line_id="d__000", line_type="dialogue", speaker="林甲", text="告辞。"),
+            ],
+        )],
+    )
+    result = NovelAdapter().adapt(draft.to_outline())
+    main = result.script.nodes["p1"]
+    assert_true(
+        "lin_jia" in main.meta["exit_characters"],
+        "退场角色应登记到 meta.exit_characters",
+    )
+
 def test_adapter_keeps_choice_groups_in_meta() -> None:
     from galgame_toolkit.story_builder import DraftChapter, ScriptDraft
     from galgame_toolkit.story_builder.scriptline import ScriptLine
@@ -1949,6 +2005,25 @@ def test_character_state_carries_pose() -> None:
     state = layer.show("luna", pose="crossed_arms")
     assert_true(state.pose == "crossed_arms", "pose 应落到角色状态槽位")
 
+
+def test_character_layer_incremental_overlay_and_mode() -> None:
+    from galgame_toolkit.assets.character import CharacterLayer
+
+    layer = CharacterLayer()
+    layer.show("luna", position="left", expression="neutral", outfit="uniform")
+    # 二次上场只切表情，站位 / 服装应继承，不被整体重建冲掉。
+    layer.show("luna", expression="frown")
+    state = layer.characters["luna"]
+    assert_true(state.position == "left", "二次更新应保留站位")
+    assert_true(state.outfit == "uniform", "二次更新应保留服装")
+    assert_true(state.expression == "frown", "表情应更新")
+    # 整图立绘模式切换。
+    layer.show_portrait("luna", "smile_full")
+    assert_true(state.render_mode == "portrait", "应切到整图立绘模式")
+    assert_true(state.portrait == "smile_full", "立绘差分键应记录")
+    # 退场下屏。
+    layer.exit("luna")
+    assert_true("luna" not in layer.characters, "退场应从角色层移除")
 
 def test_model_choice_registers_group_and_target() -> None:
     from galgame_toolkit.story_builder import ModelAnnotation, ModelChoice
@@ -5431,6 +5506,33 @@ def test_importer_scans_assets_into_manifest() -> None:
         assert_true(bundle.characters.has("luna") and bundle.backgrounds.has("gate"), "资源包应完成登记")
 
 
+def test_importer_groups_character_diffs_by_bucket() -> None:
+    from galgame_toolkit.assets import create_minimal_png, scan_assets
+
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        lyra = root / "characters" / "lyra"
+        for bucket in ("portraits", "outfits", "expressions"):
+            (lyra / bucket).mkdir(parents=True)
+        (lyra / "portraits" / "smile.png").write_bytes(create_minimal_png(8, 8))
+        (lyra / "outfits" / "uniform.png").write_bytes(create_minimal_png(8, 8))
+        (lyra / "expressions" / "frown.png").write_bytes(create_minimal_png(8, 8))
+
+        manifest = scan_assets(root)
+        character = manifest["characters"]["lyra"]
+        assert_true(
+            character["portraits"]["smile"] == "characters/lyra/portraits/smile.png",
+            "整图立绘差分应归入 portraits",
+        )
+        assert_true(
+            character["outfits"]["uniform"] == "characters/lyra/outfits/uniform.png",
+            "服装差分应归入 outfits",
+        )
+        assert_true(
+            character["expressions"]["frown"] == "characters/lyra/expressions/frown.png",
+            "表情差分应归入 expressions",
+        )
+
 def test_asset_geometry_fields_parse() -> None:
     from galgame_toolkit.assets.registry.background_registry import BackgroundRegistry
     from galgame_toolkit.assets.registry.cg_registry import CGRegistry
@@ -5984,8 +6086,11 @@ def main() -> None:
         test_brief_extractor_custom_speech_verbs_compile_regex,
         test_builder_section_characters_narrowed_to_present,
         test_adapter_applies_line_targets_to_node,
+        test_adapter_multi_character_cards_with_position_and_mode,
+        test_adapter_registers_exit_characters,
         test_adapter_keeps_choice_groups_in_meta,
         test_character_state_carries_pose,
+        test_character_layer_incremental_overlay_and_mode,
         test_scriptline_fallback_classifies_lines,
         test_node_carries_structured_script_lines,
         test_draft_serializes_and_roundtrips,
@@ -6080,6 +6185,7 @@ def main() -> None:
         test_choice_layout_config_grid_and_align,
         test_settings_theme_and_layout_roundtrip,
         test_importer_scans_assets_into_manifest,
+        test_importer_groups_character_diffs_by_bucket,
         test_asset_geometry_fields_parse,
         test_probe_module_does_not_bind_rig_at_import,
         test_rig_package_lazy_exports_resolve,
