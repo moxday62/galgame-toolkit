@@ -5891,14 +5891,58 @@ def test_vocal_seed_deterministic() -> None:
 
 
 def test_vocal_sample_matrix_legal() -> None:
-    from galgame_toolkit.assets.sfx.vocal import EMOTIONS, VOWELS, build_vocal_samples
+    from galgame_toolkit.assets.sfx.vocal import (
+        EMOTIONS,
+        build_vocal_samples,
+        resolve_formants,
+    )
 
     samples = build_vocal_samples()
     assert_true(len(samples) >= 6, '样本矩阵应覆盖多个角色')
     for name, note in samples:
-        assert_true(note.vowel in VOWELS, f'元音应合法: {name}')
+        resolve_formants(note.lang, note.vowel)
         assert_true(note.emotion in EMOTIONS, f'情绪应合法: {name}')
         note.validate()
+
+
+def test_vocal_tables_separated_by_lang() -> None:
+    from galgame_toolkit.assets.sfx.vocal import EN_VOWELS, ZH_FINALS, LANG_VOWELS, SUPPORTED_LANGUAGES
+
+    assert_true(set(LANG_VOWELS) == set(SUPPORTED_LANGUAGES), '语种表应与受支持语种一致')
+    assert_true(len(EN_VOWELS) == 5, '英文元音表应含 a/e/i/o/u')
+    assert_true(len(ZH_FINALS) >= 20, '中文韵母表应覆盖常用韵母')
+    # 两张表独立：改英文表不应影响中文表。
+    EN_VOWELS.pop('u')
+    assert_true('u' in ZH_FINALS, '中文表应保留 u，不受英文表改动影响')
+    EN_VOWELS['u'] = (300.0, 870.0)
+
+
+def test_vocal_zh_syllable_resolves() -> None:
+    from galgame_toolkit.assets.sfx.vocal import split_pinyin, resolve_formants
+
+    assert_true(split_pinyin('hao') == ('h', 'ao'), '拼音应拆出声母 h 与韵母 ao')
+    assert_true(split_pinyin('zhuang') == ('zh', 'uang'), '双字母声母应最长匹配')
+    for syllable in ('ba', 'hao', 'ni', 'wo', 'mie', 'qing'):
+        f1, f2 = resolve_formants('zh', syllable)
+        assert_true(f1 > 0 and f2 > 0, f'中文拼音应解析出共振峰: {syllable}')
+    # 英文元音在中文表中查不到未知音节时应明确报错。
+    raised = False
+    try:
+        resolve_formants('zh', 'zzz')
+    except ValueError:
+        raised = True
+    assert_true(raised, '未知中文拼音音节应报错')
+
+
+def test_vocal_unknown_lang_fails() -> None:
+    from galgame_toolkit.assets.sfx.vocal import VocalNote, render_vocal
+
+    raised = False
+    try:
+        render_vocal(VocalNote(vowel='a', lang='ja'))
+    except ValueError:
+        raised = True
+    assert_true(raised, '未收录语种应明确报错')
 
 
 def test_vocal_demo_wav_writes_samples() -> None:
@@ -6817,6 +6861,9 @@ def main() -> None:
         test_vocal_invalid_note_fails,
         test_vocal_seed_deterministic,
         test_vocal_sample_matrix_legal,
+        test_vocal_tables_separated_by_lang,
+        test_vocal_zh_syllable_resolves,
+        test_vocal_unknown_lang_fails,
         test_vocal_demo_wav_writes_samples,
         test_preset_pipelines_run_pure_data,
         test_toolkit_settings_roundtrip_and_validate,

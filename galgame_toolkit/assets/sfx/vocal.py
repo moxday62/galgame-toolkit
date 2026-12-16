@@ -4,9 +4,14 @@
 **不做真人语音 / TTS**。本模块只产出 PCM 样本与 WAV 落盘，不做实时播放；
 真人录音 / 采样音节复用作为后续后端适配，不绑死在当前实现里。
 
+音节表按语种单列两张，互不混用：
+- 英文元音表 ``EN_VOWELS``：a/e/i/o/u 的 F1/F2 共振峰近似；
+- 中文拼音表 ``ZH_FINALS``：韵母共振峰近似；声母只在 ``ZH_INITIALS`` 登记占位，
+  塞音 / 擦音的瞬态发音尚未合成，留作后续后端适配。
+
 合成思路（纯标准库）：
 - 嗓源：基频整数倍谐波序列，幅度按 1/h 衰减；
-- 元音音色：对谐波频率按 F1 / F2 共振峰做高斯增益加权，映射 a/e/i/o/u；
+- 音节音色：对谐波频率按 F1 / F2 共振峰做高斯增益加权，按语种查表；
 - 情绪：基频随时间走 平 / 上扬 / 下滑 / 颤抖 曲线；
 - 气息：可选叠加可复现白噪声比例，模拟沙哑 / 非人类嗓质。
 """
@@ -23,8 +28,8 @@ from typing import Any, Sequence
 
 from .synth import DEFAULT_SAMPLE_RATE, SfxResult, _clip01
 
-# 元音共振峰 F1 / F2（Hz），通用近似值，仅用于音色测试样本。
-VOWELS: dict[str, tuple[float, float]] = {
+# 英文元音共振峰 F1 / F2（Hz），近似值，仅用于音色测试样本。
+EN_VOWELS: dict[str, tuple[float, float]] = {
     "a": (730.0, 1090.0),
     "e": (530.0, 1840.0),
     "i": (270.0, 2290.0),
@@ -32,8 +37,95 @@ VOWELS: dict[str, tuple[float, float]] = {
     "u": (300.0, 870.0),
 }
 
+# 向后兼容别名：旧代码按 VOWELS 取英文元音表。
+VOWELS: dict[str, tuple[float, float]] = EN_VOWELS
+
+# 中文拼音声母（仅登记占位：塞音 / 擦音瞬态未合成，后续后端适配）。
+ZH_INITIALS: tuple[str, ...] = (
+    "zh", "ch", "sh",
+    "b", "p", "m", "f", "d", "t", "n", "l", "g", "k", "h",
+    "j", "q", "x", "r", "z", "c", "s", "y", "w",
+)
+
+# 中文韵母共振峰 F1 / F2（Hz），近似值，取韵母主元音音色；双元音暂不做滑变。
+ZH_FINALS: dict[str, tuple[float, float]] = {
+    "a": (730.0, 1090.0),
+    "o": (570.0, 840.0),
+    "e": (500.0, 1700.0),
+    "i": (270.0, 2290.0),
+    "u": (300.0, 870.0),
+    "ü": (320.0, 1900.0),
+    "ai": (700.0, 1500.0),
+    "ei": (500.0, 1900.0),
+    "ao": (700.0, 700.0),
+    "ou": (500.0, 700.0),
+    "ie": (350.0, 2000.0),
+    "üe": (350.0, 1900.0),
+    "er": (500.0, 1300.0),
+    "an": (650.0, 1200.0),
+    "en": (500.0, 1500.0),
+    "in": (300.0, 2100.0),
+    "un": (350.0, 900.0),
+    "ang": (700.0, 1100.0),
+    "eng": (500.0, 1700.0),
+    "ing": (300.0, 2200.0),
+    "ong": (400.0, 800.0),
+    "ia": (600.0, 1800.0),
+    "ua": (600.0, 1100.0),
+    "uo": (500.0, 800.0),
+    "iao": (600.0, 1500.0),
+    "uai": (600.0, 1400.0),
+    "ian": (500.0, 1700.0),
+    "uan": (600.0, 1100.0),
+    "üan": (500.0, 1600.0),
+    "uang": (600.0, 1100.0),
+    "iang": (600.0, 1700.0),
+    "iong": (400.0, 900.0),
+}
+
+# 语种 → 音节表；只收录英文元音与中文拼音，其它语种暂不考虑。
+LANG_VOWELS: dict[str, dict[str, tuple[float, float]]] = {
+    "en": EN_VOWELS,
+    "zh": ZH_FINALS,
+}
+SUPPORTED_LANGUAGES: tuple[str, ...] = ("en", "zh")
+
 EMOTIONS = {"neutral", "rising", "falling", "tremble"}
 FORMANT_BANDWIDTH = 160.0
+
+
+def split_pinyin(syllable: str) -> tuple[str, str]:
+    """把无调拼音音节拆成 (声母, 韵母)；无可识别声母时声母为空串。"""
+
+    raw = syllable.strip().lower()
+    for initial in ("zh", "ch", "sh"):
+        if raw.startswith(initial):
+            return initial, raw[len(initial):]
+    for initial in ZH_INITIALS:
+        if len(initial) == 1 and raw.startswith(initial):
+            return initial, raw[1:]
+    return "", raw
+
+
+def resolve_formants(lang: str, syllable: str) -> tuple[float, float]:
+    """按语种查表取音节的 F1/F2 共振峰；查不到则明确报错。"""
+
+    if lang not in LANG_VOWELS:
+        raise ValueError(
+            f"不支持的语种: {lang!r}（可选: {', '.join(SUPPORTED_LANGUAGES)}）"
+        )
+    table = LANG_VOWELS[lang]
+    key = syllable.strip().lower()
+    if lang == "zh":
+        _, final = split_pinyin(key)
+        if final in table:
+            return table[final]
+        if key in table:
+            return table[key]
+        raise ValueError(f"未知中文拼音音节: {syllable!r}")
+    if key in table:
+        return table[key]
+    raise ValueError(f"未知英文元音: {syllable!r}")
 
 
 def _formant_gain(freq: float, f1: float, f2: float) -> float:
@@ -50,6 +142,7 @@ class VocalNote:
 
     f0: float = 220.0
     vowel: str = "a"
+    lang: str = "en"
     duration: float = 0.25
     emotion: str = "neutral"
     volume: float = 0.7
@@ -60,8 +153,7 @@ class VocalNote:
     seed: int = 0
 
     def validate(self) -> None:
-        if self.vowel not in VOWELS:
-            raise ValueError(f"未知元音: {self.vowel!r}")
+        resolve_formants(self.lang, self.vowel)
         if self.emotion not in EMOTIONS:
             raise ValueError(f"未知情绪: {self.emotion!r}")
         if self.f0 <= 0:
@@ -103,6 +195,7 @@ class VocalNote:
         return cls(
             f0=float(raw.get("f0", 220.0)),
             vowel=str(raw.get("vowel", "a")),
+            lang=str(raw.get("lang", "en")),
             duration=float(raw.get("duration", 0.25)),
             emotion=str(raw.get("emotion", "neutral")),
             volume=float(raw.get("volume", 0.7)),
@@ -117,6 +210,7 @@ class VocalNote:
         return {
             "f0": self.f0,
             "vowel": self.vowel,
+            "lang": self.lang,
             "duration": self.duration,
             "emotion": self.emotion,
             "volume": self.volume,
@@ -132,7 +226,7 @@ def render_vocal(note: VocalNote, sample_rate: int = DEFAULT_SAMPLE_RATE) -> lis
     """把单个哼鸣音节渲染成 [-1, 1] 内 PCM 样本轨。"""
 
     note.validate()
-    f1, f2 = VOWELS[note.vowel]
+    f1, f2 = resolve_formants(note.lang, note.vowel)
     count = int(round(note.duration * sample_rate))
     phases = [0.0] * note.harmonics
     rng = random.Random(note.seed)
@@ -199,22 +293,25 @@ def write_vocal_wav(
 
 
 def build_vocal_samples() -> list[tuple[str, VocalNote]]:
-    """音色测试样本矩阵：角色 × 元音 × 情绪。
+    """音色测试样本矩阵：角色 × 语种音节 × 情绪。
 
     角色档案用基频 / 谐波数 / 气息拉开嗓音差距；先供试听挑方向，
-    不代表最终角色配音定型。
+    不代表最终角色配音定型。英文样本走 ``en`` 元音表，中文样本走 ``zh`` 拼音表。
     """
 
     samples: list[tuple[str, VocalNote]] = [
-        ("girl_high_a_neutral", VocalNote(f0=320.0, vowel="a", emotion="neutral", harmonics=6, breath=0.05, seed=1)),
-        ("girl_high_a_rising", VocalNote(f0=320.0, vowel="a", emotion="rising", harmonics=6, breath=0.05, seed=2)),
-        ("girl_high_i_neutral", VocalNote(f0=320.0, vowel="i", emotion="neutral", harmonics=6, breath=0.05, seed=3)),
-        ("boy_mid_e_neutral", VocalNote(f0=220.0, vowel="e", emotion="neutral", harmonics=6, seed=4)),
-        ("boy_mid_e_rising", VocalNote(f0=220.0, vowel="e", emotion="rising", harmonics=6, seed=5)),
-        ("man_low_o_neutral", VocalNote(f0=110.0, vowel="o", emotion="neutral", harmonics=5, seed=6)),
-        ("man_low_o_falling", VocalNote(f0=110.0, vowel="o", emotion="falling", harmonics=5, seed=7)),
-        ("monster_u_neutral", VocalNote(f0=80.0, vowel="u", emotion="neutral", harmonics=4, breath=0.25, seed=8)),
-        ("monster_u_tremble", VocalNote(f0=80.0, vowel="u", emotion="tremble", harmonics=4, breath=0.25, seed=9)),
+        ("girl_high_a_neutral", VocalNote(f0=320.0, vowel="a", lang="en", emotion="neutral", harmonics=6, breath=0.05, seed=1)),
+        ("girl_high_a_rising", VocalNote(f0=320.0, vowel="a", lang="en", emotion="rising", harmonics=6, breath=0.05, seed=2)),
+        ("girl_high_i_neutral", VocalNote(f0=320.0, vowel="i", lang="en", emotion="neutral", harmonics=6, breath=0.05, seed=3)),
+        ("boy_mid_e_neutral", VocalNote(f0=220.0, vowel="e", lang="en", emotion="neutral", harmonics=6, seed=4)),
+        ("boy_mid_e_rising", VocalNote(f0=220.0, vowel="e", lang="en", emotion="rising", harmonics=6, seed=5)),
+        ("man_low_o_neutral", VocalNote(f0=110.0, vowel="o", lang="en", emotion="neutral", harmonics=5, seed=6)),
+        ("man_low_o_falling", VocalNote(f0=110.0, vowel="o", lang="en", emotion="falling", harmonics=5, seed=7)),
+        ("monster_u_neutral", VocalNote(f0=80.0, vowel="u", lang="en", emotion="neutral", harmonics=4, breath=0.25, seed=8)),
+        ("monster_u_tremble", VocalNote(f0=80.0, vowel="u", lang="en", emotion="tremble", harmonics=4, breath=0.25, seed=9)),
+        ("girl_ni_neutral", VocalNote(f0=320.0, vowel="ni", lang="zh", emotion="neutral", harmonics=6, breath=0.05, seed=10)),
+        ("boy_hao_neutral", VocalNote(f0=220.0, vowel="hao", lang="zh", emotion="neutral", harmonics=6, seed=11)),
+        ("man_wo_neutral", VocalNote(f0=110.0, vowel="wo", lang="zh", emotion="neutral", harmonics=5, seed=12)),
     ]
     return samples
 
