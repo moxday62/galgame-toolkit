@@ -24,8 +24,8 @@ from typing import Any
 
 # 素材类别：BGM 持续轨道、SE 瞬发音效、角色语音、分层 stem（供自适应混音）。
 MUSIC_KINDS = {"bgm", "se", "voice", "stem"}
-# 后端类别：MIDI 编排 / 导出库、远程音乐模型或素材 API、采样库 / DAW / 中间件交换、空后端。
-MUSIC_BACKEND_KINDS = {"midi_export", "remote_model", "sample_exchange", "null"}
+# 后端类别：MIDI 编排 / 导出库、本地过程化乐谱渲染器、远程音乐模型或素材 API、采样库 / DAW / 中间件交换、空后端。
+MUSIC_BACKEND_KINDS = {"midi_export", "local_renderer", "remote_model", "sample_exchange", "null"}
 # 可交换产物格式。
 MUSIC_FORMATS = {"midi", "wav", "ogg", "mp3", "stem"}
 

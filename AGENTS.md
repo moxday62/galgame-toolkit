@@ -139,5 +139,6 @@ class MyLlmAnnotator(TextAnnotator):
 - 程序化合成短音效已落地：`assets/sfx` 纯标准库波形 / 滑音 / 包络 / 谐波 / 可复现噪声混合为单声道 16-bit PCM WAV；门面 `synthesize_sfx` / `synthesize_demo_sfx`，CLI `sfx` / `sfx-demo`；不做实时播放、BGM 编曲与 TTS，立体声 / 声像 / 滤波混响为后续项。
 - 音频 / 音乐外部工具适配初版：`assets/music` 提供 `MusicRequest` / `MusicResult` / `MusicBackend` 抽象与适配表（MIDI 库、远程模型、采样 / DAW 交换、空后端），工厂按 key 构造；可选依赖未装或端点未配返回未产出警告，不伪装产出，凭证不回显；CLI `music-adapters` 查询。自有乐谱编排、真实 MIDI 导出与远程请求为后续项。
 - 音乐外部库云主机离线实测（2026-12-17，Linux / Python 3.12）：mido 1.3.3 写 6 轨 MIDI、pretty_midi 0.2.11 读回校验、tinysoundfont + GeneralUser-GS.sf2 渲染立体声 WAV，链路本地离线跑通；fluidsynth 命令行未装上，由 tinysoundfont 代替。工具库侧后端仍为占位，未接真实导出。实测报告：<https://www.feishu.cn/drive/file/UlSWbV0aTowVLhxfJYWcIPu9nwh>。
+- 第二轮外部实测（2026-12-17，Ubuntu 22.04 / Python 3.12 / Rust 1.100.1）：audio-as-code 0.5.0（Python 库）与 Cochlea 0.7.0（Rust 二进制 + 可选 MCP）做过程化乐谱渲染 + 数值校验，离线确定性跑通 WAV / stems / MIDI；定位是渲染器 + 校验器，非编曲 / 混音工具。与 mido 对比存出入：mido 仅浅层 MIDI 读写，排版 / 合成 / 校验侧 aac 与 Cochlea 更强，乐器采样受 SoundFont 与 GM 映射限制，浅测不下优劣定论。Cochlea 速度 / 调性检测误判明显，只作弱断言参考；export 挤 channel 0、部分 GM 映射错误需手动重映射。实测报告：<https://www.feishu.cn/drive/file/BBCXbr4n2ol2taxFqBvcnR0Inef>。
 
 更细的误解排查与契约字段见 [`docs/story-pipeline-guide.md`](docs/story-pipeline-guide.md) 第 8、9 节。

@@ -5975,6 +5975,12 @@ def test_music_adapter_table_legal() -> None:
     assert_true('null' in summary, '汇总应含空后端分组')
     one = get_music_adapter('remote_music_model')
     assert_true(one is not None and one.backend_kind == 'remote_model', '应取到远程模型适配')
+    aac = get_music_adapter('audio_as_code')
+    assert_true(aac is not None and aac.backend_kind == 'local_renderer', '应取到 audio-as-code 本地渲染适配')
+    assert_true(aac.meta.get('report_url'), 'audio-as-code 适配应挂实测报告链接')
+    cochlea = get_music_adapter('cochlea')
+    assert_true(cochlea is not None and cochlea.source_type == 'local_tool', '应取到 Cochlea 本地二进制适配')
+    assert_true(cochlea.meta.get('report_url'), 'Cochlea 适配应挂实测报告链接')
     assert_true(get_music_adapter('nope') is None, '未知 key 返回 None')
 
 

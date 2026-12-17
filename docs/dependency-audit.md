@@ -45,6 +45,24 @@
 1. ~~可选：抽象渲染/场景接口，便于接入 Web/Godot/Unity 后端~~（0.15.13 已落地为 `SceneSource` / `SceneBuilder` 协议；真实跨引擎后端接入仍属后续专项）。
 2. 复核 `assets/` 与 `rig/` 之间的兄弟层引用：probe 已方法内惰性加载，rig 包级已惰性导出，方向合规（L1 平级纯解析），无需下沉。
 
+## 本轮落地结果（0.15.46）
+
+**改动**
+
+- 音乐外部生态适配表新增两条：`audio_as_code`（Python 库，过程化乐谱渲染 + 校验 + stems / MIDI / JSON 报告，local_lib）与 `cochlea`（Rust 二进制 CLI + 可选 MCP，渲染 + probe 断言 + diff / import / export / spectro，local_tool）；后端类别枚举补 `local_renderer`。
+- README / AGENTS 挂接第二份实测报告（飞书《音乐工具实测报告_aac_cochlea》，2026-12-17，Ubuntu 22.04 / Python 3.12 / Rust 1.100.1）；回写与 mido 对比存出入的口径：mido 仅浅层 MIDI 读写，排版 / 合成 / 校验侧更强，乐器采样受 SoundFont 与 GM 映射限制，浅测不下优劣定论。
+- 两条均为占位登记，不进后端工厂；工具库侧未接真实渲染 / 导出。
+
+**自测**
+
+- 全量回归 **315 项通过、0 失败、17 跳过**；适配表用例补 audio_as_code / cochlea 取得到、backend_kind / source_type 与报告链接断言。
+- 分层扫描 316 相对导入、80 反向 / 可疑，依赖方向较 0.15.45 未变；真反向仍仅 `common/plugin.py -> engine`。
+
+**自评**
+
+- 已达成：第二批外部工具纳入文本生态目录，实测链路与报告可追溯；定位统一为渲染器 + 校验器，非编曲 / 混音工具。
+- 未达成（后续，不绑死）：音符数据模型与自有编排流水线；mido / aac / Cochlea 后端真实接入与产物落盘；远程音乐模型请求；混音母带与人声演唱。
+
 ## 本轮落地结果（0.15.45）
 
 **改动**
