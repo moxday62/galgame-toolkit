@@ -520,8 +520,8 @@ def _tool_entries() -> list[ToolEntry]:
             inputs=[],
             outputs=["list[dict]"],
             shared_pipeline="asset-pipeline",
-            description="区分本地 MIDI 库、远程音乐模型 / 素材 API、采样库 / DAW 交换与空后端；记录可选依赖、产物格式、成熟度与风险边界。自有乐谱编排流水线后置。",
-            tags=("audio", "music", "adapter", "offline"),
+            description="区分本地 MIDI 库、本地过程化乐谱渲染器（audio-as-code / Cochlea 一类）、远程音乐模型 / 素材 API、采样库 / DAW 交换与空后端；记录可选依赖、产物格式、成熟度与风险边界。自有乐谱编排流水线后置。",
+            tags=("audio", "music", "adapter", "renderer", "offline"),
         ),
         ToolEntry(
             tool_id="assets.music_adapter",
@@ -532,8 +532,8 @@ def _tool_entries() -> list[ToolEntry]:
             inputs=["adapter_key"],
             outputs=["dict"],
             shared_pipeline="asset-pipeline",
-            description="按 key 取单个音频 / 音乐外部工具适配项的后端类别、可选依赖、产物格式与风险边界。",
-            tags=("audio", "music", "adapter"),
+            description="按 key 取单个音频 / 音乐外部工具适配项的后端类别、可选依赖、产物格式与风险边界（含 MIDI 库、过程化渲染器、远程模型与交换途径）。",
+            tags=("audio", "music", "adapter", "renderer"),
         ),
         ToolEntry(
             tool_id="assets.music_adapter_summary",
@@ -544,8 +544,8 @@ def _tool_entries() -> list[ToolEntry]:
             inputs=[],
             outputs=["dict[str, list[dict]]"],
             shared_pipeline="asset-pipeline",
-            description="按来源类别汇总音频 / 音乐外部工具适配项，供编排模型选择。",
-            tags=("audio", "music", "adapter", "offline"),
+            description="按来源类别汇总音频 / 音乐外部工具适配项（MIDI 库 / 本地渲染器 / 远程模型 / 交换），供编排模型选择。",
+            tags=("audio", "music", "adapter", "renderer", "offline"),
         ),
         ToolEntry(
             tool_id="assets.music_backend",
@@ -557,7 +557,7 @@ def _tool_entries() -> list[ToolEntry]:
             outputs=["MusicBackend"],
             shared_pipeline="asset-pipeline",
             description="按适配 key 构造对应后端实例；未知 key 回退空后端。后端不可用时 render 返回未产出警告，不伪装音频 / MIDI。",
-            tags=("audio", "music", "backend"),
+            tags=("audio", "music", "backend", "renderer"),
         ),
         ToolEntry(
             tool_id="assets.assess_image_quality",

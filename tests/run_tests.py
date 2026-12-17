@@ -6069,6 +6069,13 @@ def test_catalog_registers_music_tools() -> None:
         assert_true(entry.dependency == 'pure-data', '适配查询应为纯数据')
     backend_entry = catalog.get_tool('assets.music_backend')
     assert_true(backend_entry.outputs[0].name == 'MusicBackend', '后端条目出参应为 MusicBackend')
+    for tool_id in ('assets.music_adapters', 'assets.music_adapter', 'assets.music_adapter_summary', 'assets.music_backend'):
+        entry = catalog.get_tool(tool_id)
+        assert_true('renderer' in entry.tags, f'音乐条目应标 renderer 标签: {tool_id}')
+    from galgame_toolkit.toolbox import list_music_model_adapters
+    exposed = {row['adapter_key'] for row in list_music_model_adapters()}
+    for renderer_key in ('audio_as_code', 'cochlea'):
+        assert_true(renderer_key in exposed, f'目录门面应暴露本地渲染器适配: {renderer_key}')
 
 
 def test_catalog_registers_new_draft_and_vision_tools() -> None:
