@@ -22,6 +22,15 @@ from ..assets.art.vision_adapters import (
 )
 from ..assets.manifest import load_manifest
 from ..assets.probe import AssetProbe, AssetProbeReport, create_minimal_png
+from ..assets.music import (
+    MusicAdapterProfile,
+    MusicRequest,
+    MusicResult,
+    create_music_backend,
+    get_music_adapter,
+    list_music_adapters,
+    music_adapter_summary,
+)
 from ..assets.sfx import DEFAULT_SAMPLE_RATE, SfxClip, SfxResult, build_demo_clip
 from ..assets.registry import ResourceBundle
 from ..core.story import StoryScript
@@ -324,6 +333,30 @@ def vision_model_adapter_summary() -> dict[str, list[dict[str, Any]]]:
     """按来源汇总视觉模型/插件适配项。"""
 
     return vision_adapter_summary()
+
+
+def list_music_model_adapters() -> list[dict[str, Any]]:
+    """列出音频 / 音乐外部工具适配说明。"""
+
+    return [adapter.to_dict() for adapter in list_music_adapters()]
+
+
+def get_music_model_adapter(adapter_key: str) -> Any:
+    """按 key 获取单个音频 / 音乐外部工具适配说明。"""
+
+    return get_music_adapter(adapter_key)
+
+
+def music_model_adapter_summary() -> dict[str, list[dict[str, Any]]]:
+    """按来源汇总音频 / 音乐外部工具适配项。"""
+
+    return music_adapter_summary()
+
+
+def build_music_backend(adapter_key: str) -> Any:
+    """按适配 key 构造对应音频 / 音乐后端；未知 key 回退空后端。"""
+
+    return create_music_backend(adapter_key)
 
 
 # ---------- 预置流水线（现成配套组合，仍为纯数据、零后端进程） ----------

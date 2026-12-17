@@ -5959,6 +5959,112 @@ def test_vocal_demo_wav_writes_samples() -> None:
             assert_true(wav.getsampwidth() == 2, '应为 16-bit PCM')
         assert_true(result.note_count >= 6, '应落盘多个单音节样本')
 
+
+def test_music_adapter_table_legal() -> None:
+    from galgame_toolkit.assets.music import (
+        get_music_adapter,
+        list_music_adapters,
+        music_adapter_summary,
+    )
+
+    profiles = list_music_adapters()
+    assert_true(len(profiles) >= 4, '适配表应覆盖 MIDI 库 / 远程模型 / 交换 / 空后端')
+    keys = [profile.adapter_key for profile in profiles]
+    assert_true(len(keys) == len(set(keys)), '适配 key 应唯一')
+    summary = music_adapter_summary()
+    assert_true('null' in summary, '汇总应含空后端分组')
+    one = get_music_adapter('remote_music_model')
+    assert_true(one is not None and one.backend_kind == 'remote_model', '应取到远程模型适配')
+    assert_true(get_music_adapter('nope') is None, '未知 key 返回 None')
+
+
+def test_music_null_backend_no_output() -> None:
+    from galgame_toolkit.assets.music import MusicRequest, NullMusicBackend
+
+    with tempfile.TemporaryDirectory() as directory:
+        result = NullMusicBackend().render(MusicRequest(), directory)
+        assert_true(not result.success, '空后端不应产出')
+        assert_true(result.output_path is None, '空后端无产出路径')
+        assert_true(bool(result.warnings), '空后端应带警告')
+
+
+def test_music_midi_backend_does_not_fake_output() -> None:
+    from galgame_toolkit.assets.music import MidiExportBackend, MusicRequest
+
+    with tempfile.TemporaryDirectory() as directory:
+        backend = MidiExportBackend()
+        result = backend.render(MusicRequest(kind='bgm', output_format='midi'), directory)
+        assert_true(not result.success, 'MIDI 后端未接入流水线不应伪装产出')
+        assert_true(result.meta.get('audio_produced') is False, '应标记未产出音频')
+        assert_true(bool(result.warnings), '应带降级或未接入警告')
+
+
+def test_music_remote_backend_guard_and_secret_not_leak() -> None:
+    from galgame_toolkit.assets.music import MusicRequest, RemoteMusicModelBackend
+
+    offline = RemoteMusicModelBackend()
+    assert_true(not offline.ping(), '未配端点的远程后端不可用')
+    with tempfile.TemporaryDirectory() as directory:
+        r0 = offline.render(MusicRequest(prompt='ambient'), directory)
+        assert_true(not r0.success, '不可达后端不应发起请求')
+
+    remote = RemoteMusicModelBackend(
+        endpoint='http://127.0.0.1:9999', api_key='secret-token', model='x'
+    )
+    assert_true(remote.ping(), '配置端点后后端可达')
+    with tempfile.TemporaryDirectory() as directory:
+        r1 = remote.render(MusicRequest(prompt=''), directory)
+        assert_true(not r1.success, '无 prompt 不应发起请求')
+        flat = json.dumps(r1.to_dict(), ensure_ascii=False)
+        assert_true('secret-token' not in flat, '凭证不得进结果字典')
+    with tempfile.TemporaryDirectory() as directory:
+        r2 = remote.render(MusicRequest(prompt='lo-fi loop'), directory)
+        assert_true(not r2.success, '真实请求未接入前不应产出素材')
+
+
+def test_music_request_validation() -> None:
+    from galgame_toolkit.assets.music import MusicRequest
+
+    bad = [
+        MusicRequest(kind='opera'),
+        MusicRequest(output_format='flac'),
+        MusicRequest(tempo=0),
+        MusicRequest(duration=-1),
+        MusicRequest(seed='not-int'),
+    ]
+    for request in bad:
+        assert_true(len(request.validate()) > 0, f'非法请求应报错: {request.to_dict()}')
+    assert_true(MusicRequest().validate() == [], '合法请求不应报错')
+
+
+def test_music_backend_factory_fallback() -> None:
+    from galgame_toolkit.assets.music import NullMusicBackend
+    from galgame_toolkit.toolbox import build_music_backend
+
+    fallback = build_music_backend('unknown_key')
+    assert_true(isinstance(fallback, NullMusicBackend), '未知 key 应回退空后端')
+    midi = build_music_backend('mido_midi')
+    assert_true(midi.key == 'midi_export', '已知 key 应构造对应后端')
+
+
+def test_catalog_registers_music_tools() -> None:
+    from galgame_toolkit.toolbox import catalog
+
+    ids = {entry.tool_id for entry in catalog._all_entries()}
+    for tool_id in (
+        'assets.music_adapters',
+        'assets.music_adapter',
+        'assets.music_adapter_summary',
+        'assets.music_backend',
+    ):
+        assert_true(tool_id in ids, f'目录应登记音乐适配条目: {tool_id}')
+    for tool_id in ('assets.music_adapters', 'assets.music_adapter_summary'):
+        entry = catalog.get_tool(tool_id)
+        assert_true(entry.dependency == 'pure-data', '适配查询应为纯数据')
+    backend_entry = catalog.get_tool('assets.music_backend')
+    assert_true(backend_entry.outputs[0].name == 'MusicBackend', '后端条目出参应为 MusicBackend')
+
+
 def test_catalog_registers_new_draft_and_vision_tools() -> None:
     import galgame_toolkit.toolbox as toolbox
     from galgame_toolkit.toolbox import catalog
@@ -6865,6 +6971,13 @@ def main() -> None:
         test_vocal_zh_syllable_resolves,
         test_vocal_unknown_lang_fails,
         test_vocal_demo_wav_writes_samples,
+        test_music_adapter_table_legal,
+        test_music_null_backend_no_output,
+        test_music_midi_backend_does_not_fake_output,
+        test_music_remote_backend_guard_and_secret_not_leak,
+        test_music_request_validation,
+        test_music_backend_factory_fallback,
+        test_catalog_registers_music_tools,
         test_preset_pipelines_run_pure_data,
         test_toolkit_settings_roundtrip_and_validate,
         test_generator_backend_reads_settings_fallback,

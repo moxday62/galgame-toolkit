@@ -1,6 +1,6 @@
 # Galgame Python 工具库
 
-一个面向 AI 剧情生成与视觉小说开发的 Python 函数库，覆盖剧情节点、分支选项、变量好感度、条件标签、存档回滚、对话回顾、资源注册、演出指令、设置项、插件扩展、基础输入交互和素材探测。当前版本：`0.15.43`。
+一个面向 AI 剧情生成与视觉小说开发的 Python 函数库，覆盖剧情节点、分支选项、变量好感度、条件标签、存档回滚、对话回顾、资源注册、演出指令、设置项、插件扩展、基础输入交互和素材探测。当前版本：`0.15.44`。
 
 > ## ⚠️ 实验原型 · 未经过严谨测试（请先阅读）
 >
@@ -106,6 +106,7 @@ galgame-toolkit mcp --list
 galgame-toolkit mcp   # 需先安装可选依赖 pip install mcp，以 stdio 启动 MCP Server
 galgame-toolkit sfx-demo examples/assets/audio/sfx_demo.wav
 galgame-toolkit sfx spec.json output.wav
+galgame-toolkit music-adapters
 ```
 
 抠图后端当前只做连接探测和风险报告：ComfyUI 未启动时返回不可达与复查标记；真实分割工作流、蒙版落盘和边缘羽化属于后续后端接入。剧情层不直接生成像素蒙版，也不绑定某个分割模型。
@@ -1105,6 +1106,7 @@ assert report.passed
 - Web Canvas、Godot、Unity 桥接；
 - MCP 接入：``galgame_toolkit.mcp`` 适配层从工具目录筛出纯本地无状态工具并生成 JSON Schema，CLI ``mcp`` 以 stdio 启动；官方 ``mcp`` SDK 为可选依赖（``pip install mcp``，可选组 ``mcp``），未安装时 CLI 给降级提示；首轮为统一 dispatch 入口（``galgame_list_tools`` / ``galgame_call_tool``），needs-engine / needs-backend 与要求领域对象入参的工具暂不暴露；HTTP/SSE 传输、每工具独立签名与原生 ``tools/list`` 描述为后续项；
 - 程序化合成短音效（SE）：``assets/sfx`` 纯标准库波形 / 滑音 / 包络 / 谐波 / 可复现噪声，混合为单声道 16-bit PCM WAV 落盘；门面 ``synthesize_sfx`` / ``synthesize_demo_sfx``，CLI ``sfx`` / ``sfx-demo``，demo 样本见 ``examples/assets/audio/sfx_demo.wav``；不做实时播放、BGM 编曲与 TTS，立体声 / 声像 / 滤波混响为后续项；
+- 音频 / 音乐外部工具适配：`assets/music` 提供 `MusicRequest` / `MusicResult` 与 `MusicBackend` 抽象，占位后端覆盖本地 MIDI 库（mido / pretty_midi 一类）、远程音乐模型 / 素材 API、采样库 / DAW / 中间件交换与空后端；适配表记录可选依赖、产物格式、成熟度与风险，CLI `music-adapters` 查询指引；可选依赖未装或端点未配置时返回未产出警告，不伪装音频 / MIDI，凭证不回显。自有乐谱编排流水线（调性 / 声部 / 和弦 / 段落 / 动机复用与校验）、真实 MIDI 导出与远程请求为后续项；
 - 文生图、图生图（参考图角色一致性）、LoRA（LoraLoader）、独立 VAE（VAELoader）、IPAdapter 视觉参考串联、ControlNet（控制模型 + 控制参考图）、Inpaint（蒙版局部重绘）、Hires 二段细化（LatentUpscaleBy + 二段 KSampler）、放大（UpscaleModelLoader + ImageUpscaleWithModel）、AnimateDiff 帧动画（ADE_AnimateDiffLoaderGen1，frame_count≥16）、FLUX 分离式链路（UNETLoader/UnetLoaderGGUF + DualCLIPLoader/DualCLIPLoaderGGUF + CLIPTextEncodeFlux，CFG=1.0，可选 LoRA/Hires/图生图）、diffusers 目录整包链路（DiffusersLoader 三输出 MODEL/CLIP/VAE）节点链已在 ComfyUI 后端构造层落地；这些节点真实采样仍需本机 ComfyUI 在线且对应模型/节点包已就位。尚未接入：ADetailer 面部修复、Tile/BSRGAN 等专用放大子类、Regional Prompter 分区提示；FLUX 段的 IPAdapter/ControlNet（缺 FLUX 专用权重与控制模型）；在线 `nano_banana` 后端不透传上述节点参数，接口、凭证读取与降级已落地但未在内网实测真实采样，参考图字段以官方文档为准。
 
 ## 测试素材与许可边界

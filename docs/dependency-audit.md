@@ -45,6 +45,24 @@
 1. ~~可选：抽象渲染/场景接口，便于接入 Web/Godot/Unity 后端~~（0.15.13 已落地为 `SceneSource` / `SceneBuilder` 协议；真实跨引擎后端接入仍属后续专项）。
 2. 复核 `assets/` 与 `rig/` 之间的兄弟层引用：probe 已方法内惰性加载，rig 包级已惰性导出，方向合规（L1 平级纯解析），无需下沉。
 
+## 本轮落地结果（0.15.44）
+
+**改动**
+
+- 新增音频 / 音乐外部工具适配包 `assets/music/`：纯数据契约 `MusicRequest` / `MusicResult` 与后端抽象 `MusicBackend`；占位后端覆盖 MIDI 编排 / 导出库（mido / pretty_midi 一类）、远程音乐模型 / 素材 API、采样库 / DAW / 中间件交换、空后端；适配表 `MusicAdapterProfile` 记录后端类别、可选依赖、产物格式、成熟度、风险与许可，配套 list / get / summary 与按 key 构造后端的工厂。
+- 可选依赖经 `importlib.util.find_spec` 探测，未装 mido / pretty_midi 时守卫降级为不可用，不伪装产出；远程后端端点 / 模型 / 凭证由构造参数或环境变量读取，凭证不回显、不进结果字典；非法请求返回校验错误列表，不提交到任何后端。
+- 目录登记 `assets.music_adapters` / `assets.music_adapter` / `assets.music_adapter_summary` / `assets.music_backend`（pure-data）；CLI `music-adapters` 查询适配指引。自有乐谱编排流水线（调性 / 声部 / 和弦 / 段落 / 动机复用与校验）后置，本轮不实现真实 MIDI 导出与远程请求。
+
+**自测**
+
+- 全量回归 **315 项通过、0 失败、17 跳过**；新增 7 用例：适配表合法与唯一、空后端无产出、MIDI 后端不伪装、远程后端守卫与凭证不泄漏、请求校验、工厂回退、目录条目登记。
+- 分层扫描 316 相对导入、80 反向 / 可疑；新增 1 条为 toolbox 门面 -> assets.music 的同类 L2->L1 合法方向，真反向（L0 / L1 -> L2）未增。
+
+**自评**
+
+- 已达成：外部工具适配位、占位降级与凭证纪律打通；后端不可用时返回明确警告，不冒充完成。
+- 未达成（后续，不绑死）：自有乐谱规格中间表示与编排纯函数；真实 MIDI 音符序列导出；远程音乐模型请求 / 素材落盘；采样库 / DAW 工程交换闭环；实时播放后端。
+
 ## 本轮落地结果（0.15.43）
 
 **改动**

@@ -23,7 +23,9 @@ from .toolbox.analysis import (
     export_adapted_script,
     export_art_specs,
     generate_from_draft,
+    get_music_model_adapter,
     get_vision_model_adapter,
+    list_music_model_adapters,
     list_vision_model_adapters,
     load_resources,
     load_script,
@@ -174,6 +176,10 @@ def build_parser() -> argparse.ArgumentParser:
     vision_parser = subparsers.add_parser("vision", help="查看视觉模型/插件适配与下载指引")
     vision_parser.add_argument("--adapter", default=None, help="只查看指定视觉适配器 key")
     vision_parser.add_argument("--format", choices=["table", "json"], default="json")
+
+    music_parser = subparsers.add_parser("music-adapters", help="查看音频/音乐外部工具适配指引")
+    music_parser.add_argument("--adapter", default=None, help="只查看指定音频/音乐适配器 key")
+    music_parser.add_argument("--format", choices=["table", "json"], default="json")
 
     matting_parser = subparsers.add_parser("matting", help="探测抠图后端并生成素材风险报告")
     matting_parser.add_argument("image", help="待检查图片路径")
@@ -465,6 +471,18 @@ def run(argv: Sequence[str] | None = None) -> int:
                 return 1
         else:
             payload = list_vision_model_adapters()
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.command == "music-adapters":
+        if args.adapter:
+            adapter = get_music_model_adapter(args.adapter)
+            payload = adapter.to_dict() if adapter else None
+            if adapter is None:
+                print(json.dumps({"ok": False, "error": f"未知音频/音乐适配器：{args.adapter}"}, ensure_ascii=False, indent=2))
+                return 1
+        else:
+            payload = list_music_model_adapters()
         print(json.dumps(payload, ensure_ascii=False, indent=2))
         return 0
 
