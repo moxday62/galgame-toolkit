@@ -70,11 +70,12 @@ MUSIC_ADAPTER_PROFILES: list[MusicAdapterProfile] = [
         optional_dependency="mido",
         artifact_format="midi",
         maturity="placeholder",
-        notes="当前自有乐谱流水线尚未落地，后端只做依赖探测与占位降级；音符序列 -> MIDI 文件的导出后续接入。",
+        notes="当前自有乐谱流水线尚未落地，后端只做依赖探测与占位降级；音符序列 -> MIDI 文件的导出后续接入。外部云主机离线实测链路：mido 写多轨 MIDI，pretty_midi 读回校验，tinysoundfont + 开源 SoundFont 渲染 WAV（实测报告链接见 README 音频适配段）。",
         risks=[
             "mido 只处理 MIDI 事件，不负责音色；播放音色需另接软音源或采样库",
             "可选依赖未安装时后端降级为不可用，不伪装产出 MIDI",
         ],
+        meta={"external_test": "cloud-host-offline-2026-12-17"},
     ),
     MusicAdapterProfile(
         adapter_key="pretty_midi",
@@ -82,15 +83,16 @@ MUSIC_ADAPTER_PROFILES: list[MusicAdapterProfile] = [
         display_name="pretty_midi 轨 / 钢琴卷操作",
         capability="按轨与钢琴卷读取、操作 MIDI 数据，可接 fluidsynth 做离线合成",
         source_type="local_lib",
-        runtime_requirement="可选依赖 pretty_midi；离线合成另需 fluidsynth 与音色库",
+        runtime_requirement="可选依赖 pretty_midi；离线渲染另需 fluidsynth（或其 Python 薄封装 tinysoundfont）与开源 SoundFont 音色库",
         optional_dependency="pretty_midi",
         artifact_format="midi",
         maturity="placeholder",
-        notes="偏研究与分析侧的 MIDI 操作库；当前仅登记适配位，真实读写与合成未接入。",
+        notes="偏研究与分析侧的 MIDI 操作库；当前仅登记适配位，真实读写与合成未接入。云主机实测可由 tinysoundfont + GeneralUser-GS.sf2 离线渲染；fluidsynth 命令行未装上，由 tinysoundfont 代替。",
         risks=[
-            "fluidsynth 与音色库许可需单独核对，不能随工具库打包",
+            "fluidsynth / tinysoundfont 与音色库许可需单独核对，不能随工具库打包",
             "对复调、力度控制的支持程度依赖具体库版本",
         ],
+        meta={"external_test": "cloud-host-offline-2026-12-17"},
     ),
     MusicAdapterProfile(
         adapter_key="remote_music_model",

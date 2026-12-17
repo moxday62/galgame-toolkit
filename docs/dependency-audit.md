@@ -45,6 +45,23 @@
 1. ~~可选：抽象渲染/场景接口，便于接入 Web/Godot/Unity 后端~~（0.15.13 已落地为 `SceneSource` / `SceneBuilder` 协议；真实跨引擎后端接入仍属后续专项）。
 2. 复核 `assets/` 与 `rig/` 之间的兄弟层引用：probe 已方法内惰性加载，rig 包级已惰性导出，方向合规（L1 平级纯解析），无需下沉。
 
+## 本轮落地结果（0.15.45）
+
+**改动**
+
+- 音乐外部适配表回写云主机离线实测口径：`mido_midi` / `pretty_midi` 的 notes 与 meta 记录实测链路（mido 写多轨 MIDI、pretty_midi 读回校验、tinysoundfont + GeneralUser-GS.sf2 渲染立体声 WAV；fluidsynth 命令行未装上，由 tinysoundfont 代替）。
+- README 与 AGENTS 挂接外部实测报告链接（飞书《音乐库测试报告》，2026-12-17，云主机 Linux / Python 3.12）；本轮不改后端行为，工具库侧后端仍为占位。
+
+**自测**
+
+- 全量回归 **315 项通过、0 失败、17 跳过**；本轮仅调整适配表描述与 meta，未新增工具条目。
+- 分层扫描 316 相对导入、80 反向 / 可疑，依赖方向较 0.15.44 未变；真反向仍仅 `common/plugin.py -> engine`。
+
+**自评**
+
+- 已达成：外部实测链路与报告可在仓库内追溯，适配表口径与实测结果对齐。
+- 未达成（后续，不绑死）：音符数据模型、mido 导出、pretty_midi / tinysoundfont 后端真实接入；自有乐谱编排流水线；远程音乐模型请求与素材落盘。
+
 ## 本轮落地结果（0.15.44）
 
 **改动**
