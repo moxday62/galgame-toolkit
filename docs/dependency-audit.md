@@ -45,6 +45,24 @@
 1. ~~可选：抽象渲染/场景接口，便于接入 Web/Godot/Unity 后端~~（0.15.13 已落地为 `SceneSource` / `SceneBuilder` 协议；真实跨引擎后端接入仍属后续专项）。
 2. 复核 `assets/` 与 `rig/` 之间的兄弟层引用：probe 已方法内惰性加载，rig 包级已惰性导出，方向合规（L1 平级纯解析），无需下沉。
 
+## 本轮落地结果（0.15.48）
+
+**改动**
+
+- 音乐外部生态适配表新增两条：`monochord`（Python/numpy 单依赖过程化 DAW，确定性回放 WAV / 分轨 stems / type-1 MIDI，alpha，上游 v1.0 有未修小 bug）与 `dora_ssr`（Dora SSR 引擎内置音乐 Skill，引擎内嵌绑定，仅参考 schema / 功能清单，不构造后端）；后端类别枚举补 `engine_bundle`。
+- README / AGENTS 挂接第三份实测报告（飞书《音乐工具实测报告_monochord_dora》，2026-12-18，Ubuntu 22.04 / Python 3.12 / Xvfb 无头）；回写取舍口径：Monochord 可作 Python 后端样板对照（接入包一层适配后端，不硬引 DSL）；Dora 的 Rust 合成内核不移植进纯 Python 后端，只搬 score/composition 分层、角色分轨、SF 选音色、自动响度归一等设计。
+- 两条均为占位登记，不进后端工厂；工具库侧未接真实渲染 / 导出。
+
+**自测**
+
+- 全量回归 **315 项通过、0 失败、17 跳过**；适配表用例补 monochord / dora_ssr 取得到、backend_kind / source_type / 报告链接与 reference-only 标记断言。
+- 分层扫描 316 相对导入、80 反向 / 可疑，依赖方向较 0.15.47 未变；真反向仍仅 `common/plugin.py -> engine`。
+
+**自评**
+
+- 已达成：第三批外部工具纳入文本生态目录，实测链路与报告可追溯；区分"可吸收为后端样板"与"引擎绑定仅参考"两类定位。
+- 未达成（后续，不绑死）：音符数据模型与自有编排流水线；mido / aac / Cochlea / Monochord 后端真实接入与产物落盘；远程音乐模型请求；混音母带与人声演唱。
+
 ## 本轮落地结果（0.15.47）
 
 **改动**
