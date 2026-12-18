@@ -5968,7 +5968,7 @@ def test_music_adapter_table_legal() -> None:
     )
 
     profiles = list_music_adapters()
-    assert_true(len(profiles) >= 4, '适配表应覆盖 MIDI 库 / 远程模型 / 交换 / 空后端')
+    assert_true(len(profiles) >= 4, '适配表覆盖 MIDI 库 / 本地渲染器 / 引擎绑定 / 远程模型 / 交换 / 空后端')
     keys = [profile.adapter_key for profile in profiles]
     assert_true(len(keys) == len(set(keys)), '适配 key 应唯一')
     summary = music_adapter_summary()
@@ -5981,6 +5981,13 @@ def test_music_adapter_table_legal() -> None:
     cochlea = get_music_adapter('cochlea')
     assert_true(cochlea is not None and cochlea.source_type == 'local_tool', '应取到 Cochlea 本地二进制适配')
     assert_true(cochlea.meta.get('report_url'), 'Cochlea 适配应挂实测报告链接')
+    mono = get_music_adapter('monochord')
+    assert_true(mono is not None and mono.backend_kind == 'local_renderer', '应取到 Monochord 本地渲染适配')
+    assert_true(mono.source_type == 'local_lib' and mono.meta.get('report_url'), 'Monochord 适配应挂实测报告链接')
+    dora = get_music_adapter('dora_ssr')
+    assert_true(dora is not None and dora.backend_kind == 'engine_bundle', '应取到 Dora SSR 引擎绑定适配')
+    assert_true(dora.source_type == 'engine_bundle' and dora.meta.get('report_url'), 'Dora SSR 适配应挂实测报告链接')
+    assert_true(dora.meta.get('integration') == 'reference-only', 'Dora SSR 应为仅参考 schema')
     assert_true(get_music_adapter('nope') is None, '未知 key 返回 None')
 
 
