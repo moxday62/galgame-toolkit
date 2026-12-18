@@ -520,7 +520,7 @@ def _tool_entries() -> list[ToolEntry]:
             inputs=[],
             outputs=["list[dict]"],
             shared_pipeline="asset-pipeline",
-            description="区分本地 MIDI 库、本地过程化乐谱渲染器（audio-as-code / Cochlea 一类）、远程音乐模型 / 素材 API、采样库 / DAW 交换与空后端；记录可选依赖、产物格式、成熟度与风险边界。自有乐谱编排流水线后置。",
+            description="区分本地 MIDI 库、本地过程化乐谱渲染器（audio-as-code / Cochlea 一类）、远程音乐模型 / 素材 API、采样库 / DAW 交换、引擎内嵌绑定（仅参考 schema，不构造后端）与空后端；记录可选依赖、产物格式、成熟度与风险边界。自有乐谱编排流水线后置。",
             tags=("audio", "music", "adapter", "renderer", "offline"),
         ),
         ToolEntry(
@@ -532,7 +532,7 @@ def _tool_entries() -> list[ToolEntry]:
             inputs=["adapter_key"],
             outputs=["dict"],
             shared_pipeline="asset-pipeline",
-            description="按 key 取单个音频 / 音乐外部工具适配项的后端类别、可选依赖、产物格式与风险边界（含 MIDI 库、过程化渲染器、远程模型与交换途径）。",
+            description="按 key 取单个音频 / 音乐外部工具适配项的后端类别、可选依赖、产物格式与风险边界（含 MIDI 库、过程化渲染器、引擎绑定参考、远程模型与交换途径）。",
             tags=("audio", "music", "adapter", "renderer"),
         ),
         ToolEntry(
@@ -544,7 +544,7 @@ def _tool_entries() -> list[ToolEntry]:
             inputs=[],
             outputs=["dict[str, list[dict]]"],
             shared_pipeline="asset-pipeline",
-            description="按来源类别汇总音频 / 音乐外部工具适配项（MIDI 库 / 本地渲染器 / 远程模型 / 交换），供编排模型选择。",
+            description="按来源类别汇总音频 / 音乐外部工具适配项（MIDI 库 / 本地渲染器 / 引擎绑定参考 / 远程模型 / 交换），供编排模型选择。",
             tags=("audio", "music", "adapter", "renderer", "offline"),
         ),
         ToolEntry(
