@@ -22,7 +22,7 @@ OpenAI 兼容客户端，**配置驱动、默认离线**。
 | `core/` | 剧情脚本数据模型（节点、选项、条件、变量、资源引用） |
 | `events/` | 引擎输入事件归一化 |
 | `visual/` | 离线视觉 QA（孤立像素、色数预算）与像素化度量 |
-| `assets/` | 资源包登记、素材探测、抠图 / 绘图后端适配、视觉模型适配表、程序化合成短音效（SE）、音频 / 音乐外部工具适配 |
+| `assets/` | 资源包登记、素材探测、抠图 / 绘图后端适配、视觉模型适配表、程序化合成短音效（SE）、音频 / 音乐 / 语音外部工具适配 |
 | `rig/` | 角色部件、网格、面部动作、姿态求值与动作片段 |
 | `render/` | 引擎状态到渲染场景的适配、部件分层绘制、后端注册表 |
 | `script_tools/` | 脚本校验、结构分析、条件 / 变量 / 资源报告、一致性检查 |
@@ -138,6 +138,7 @@ class MyLlmAnnotator(TextAnnotator):
 - MCP 接入已落地骨架：`mcp/adapter.py` 纯数据筛选纯本地无状态工具并生成 Schema，`mcp/server.py` 惰性绑定官方 SDK（可选依赖 `pip install mcp`，缺失降级）；首轮统一 dispatch 入口，needs-engine / needs-backend 与领域对象入参工具不暴露；HTTP/SSE、每工具独立签名为后续项。
 - 程序化合成短音效已落地：`assets/sfx` 纯标准库波形 / 滑音 / 包络 / 谐波 / 可复现噪声混合为单声道 16-bit PCM WAV；门面 `synthesize_sfx` / `synthesize_demo_sfx`，CLI `sfx` / `sfx-demo`；不做实时播放、BGM 编曲与 TTS，立体声 / 声像 / 滤波混响为后续项。
 - 音频 / 音乐外部工具适配初版：`assets/music` 提供 `MusicRequest` / `MusicResult` / `MusicBackend` 抽象与适配表（MIDI 库、远程模型、采样 / DAW 交换、空后端），工厂按 key 构造；可选依赖未装或端点未配返回未产出警告，不伪装产出，凭证不回显；CLI `music-adapters` 查询。自有乐谱编排、真实 MIDI 导出与远程请求为后续项。
+- 语音 / 配音外部工具适配初版：`assets/voice` 提供 `SpeechRequest` / `SpeechResult` / `SpeechBackend` 抽象与适配表（本地离线开源 TTS 库、远程合成 / 克隆 API、空后端），工厂按 key 构造；契约含文本、说话人、音色档、语种、语速、音调、情绪、采样率；可选依赖未装或端点未配返回未产出警告，不伪装语音，凭证不回显；CLI `voice-adapters` 查询。本地离线 TTS 优先调研，真实合成、角色音色档表与多句拼接为后续项。
 - 音乐外部库云主机离线实测（2026-12-17，Linux / Python 3.12）：mido 1.3.3 写 6 轨 MIDI、pretty_midi 0.2.11 读回校验、tinysoundfont + GeneralUser-GS.sf2 渲染立体声 WAV，链路本地离线跑通；fluidsynth 命令行未装上，由 tinysoundfont 代替。工具库侧后端仍为占位，未接真实导出。实测报告：<https://www.feishu.cn/drive/file/UlSWbV0aTowVLhxfJYWcIPu9nwh>。
 - 第二轮外部实测（2026-12-17，Ubuntu 22.04 / Python 3.12 / Rust 1.100.1）：audio-as-code 0.5.0（Python 库）与 Cochlea 0.7.0（Rust 二进制 + 可选 MCP）做过程化乐谱渲染 + 数值校验，离线确定性跑通 WAV / stems / MIDI；定位是渲染器 + 校验器，非编曲 / 混音工具。与 mido 对比存出入：mido 仅浅层 MIDI 读写，排版 / 合成 / 校验侧 aac 与 Cochlea 更强，乐器采样受 SoundFont 与 GM 映射限制，浅测不下优劣定论。Cochlea 速度 / 调性检测误判明显，只作弱断言参考；export 挤 channel 0、部分 GM 映射错误需手动重映射。实测报告：<https://www.feishu.cn/drive/file/BBCXbr4n2ol2taxFqBvcnR0Inef>。
 - 第三轮外部实测（2026-12-18，Ubuntu 22.04 / Python 3.12，Xvfb 无头）：Monochord v1.0.0（MIT，numpy 单依赖过程化 DAW，12 合成器 / 17 效果，确定性回放 WAV / 4 分轨 / MIDI；v1.0 上游仍有未修小 bug，接入需锁版本打补丁）适合作为 Python 后端样板对照；Dora SSR v1.10.3（MIT，整包引擎内置音乐 Skill，composition / score 双路径，SF2/SF3 采样回放，自动 −14 LUFS 归一）与引擎运行时强绑定、无独立音乐 crate，拆不进纯 Python 库，仅参考 schema 与功能清单，Rust 合成内核不移植。两者非 ML 作曲、同种子可复现。实测报告：<https://www.feishu.cn/drive/file/Yu2mbIgQGoiRy5x0lOecSVqLnSf>。

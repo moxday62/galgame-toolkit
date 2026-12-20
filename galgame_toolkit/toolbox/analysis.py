@@ -31,6 +31,15 @@ from ..assets.music import (
     list_music_adapters,
     music_adapter_summary,
 )
+from ..assets.voice import (
+    SpeechAdapterProfile,
+    SpeechRequest,
+    SpeechResult,
+    create_speech_backend,
+    get_voice_adapter,
+    list_voice_adapters,
+    voice_adapter_summary,
+)
 from ..assets.sfx import DEFAULT_SAMPLE_RATE, SfxClip, SfxResult, build_demo_clip
 from ..assets.registry import ResourceBundle
 from ..core.story import StoryScript
@@ -357,6 +366,30 @@ def build_music_backend(adapter_key: str) -> Any:
     """按适配 key 构造对应音频 / 音乐后端；未知 key 回退空后端。"""
 
     return create_music_backend(adapter_key)
+
+
+def list_voice_model_adapters() -> list[dict[str, Any]]:
+    """列出语音 / 配音外部工具适配说明。"""
+
+    return [adapter.to_dict() for adapter in list_voice_adapters()]
+
+
+def get_voice_model_adapter(adapter_key: str) -> Any:
+    """按 key 获取单个语音 / 配音外部工具适配说明。"""
+
+    return get_voice_adapter(adapter_key)
+
+
+def voice_model_adapter_summary() -> dict[str, list[dict[str, Any]]]:
+    """按来源汇总语音 / 配音外部工具适配项。"""
+
+    return voice_adapter_summary()
+
+
+def build_speech_backend(adapter_key: str) -> Any:
+    """按适配 key 构造对应语音 / 配音后端；未知 key 回退空后端。"""
+
+    return create_speech_backend(adapter_key)
 
 
 # ---------- 预置流水线（现成配套组合，仍为纯数据、零后端进程） ----------

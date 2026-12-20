@@ -25,8 +25,10 @@ from .toolbox.analysis import (
     generate_from_draft,
     get_music_model_adapter,
     get_vision_model_adapter,
+    get_voice_model_adapter,
     list_music_model_adapters,
     list_vision_model_adapters,
+    list_voice_model_adapters,
     load_resources,
     load_script,
     overview_script,
@@ -180,6 +182,10 @@ def build_parser() -> argparse.ArgumentParser:
     music_parser = subparsers.add_parser("music-adapters", help="查看音频/音乐外部工具适配指引")
     music_parser.add_argument("--adapter", default=None, help="只查看指定音频/音乐适配器 key")
     music_parser.add_argument("--format", choices=["table", "json"], default="json")
+
+    voice_parser = subparsers.add_parser("voice-adapters", help="查看语音/配音外部工具适配指引")
+    voice_parser.add_argument("--adapter", default=None, help="只查看指定语音/配音适配器 key")
+    voice_parser.add_argument("--format", choices=["table", "json"], default="json")
 
     matting_parser = subparsers.add_parser("matting", help="探测抠图后端并生成素材风险报告")
     matting_parser.add_argument("image", help="待检查图片路径")
@@ -483,6 +489,18 @@ def run(argv: Sequence[str] | None = None) -> int:
                 return 1
         else:
             payload = list_music_model_adapters()
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.command == "voice-adapters":
+        if args.adapter:
+            adapter = get_voice_model_adapter(args.adapter)
+            payload = adapter.to_dict() if adapter else None
+            if adapter is None:
+                print(json.dumps({"ok": False, "error": f"未知语音/配音适配器：{args.adapter}"}, ensure_ascii=False, indent=2))
+                return 1
+        else:
+            payload = list_voice_model_adapters()
         print(json.dumps(payload, ensure_ascii=False, indent=2))
         return 0
 

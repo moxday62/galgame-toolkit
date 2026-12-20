@@ -45,6 +45,24 @@
 1. ~~可选：抽象渲染/场景接口，便于接入 Web/Godot/Unity 后端~~（0.15.13 已落地为 `SceneSource` / `SceneBuilder` 协议；真实跨引擎后端接入仍属后续专项）。
 2. 复核 `assets/` 与 `rig/` 之间的兄弟层引用：probe 已方法内惰性加载，rig 包级已惰性导出，方向合规（L1 平级纯解析），无需下沉。
 
+## 本轮落地结果（0.15.49）
+
+**改动**
+
+- 新增独立 `assets/voice/` 语音 / 配音适配包：`SpeechRequest`（文本、说话人、音色档、语种 zh/en、语速、音调、情绪、采样率、格式、种子、meta）、`SpeechResult`、`SpeechBackend` 抽象；占位后端覆盖本地离线开源 TTS 库（piper 一类 ONNX 推理）、远程合成 / 克隆 API、空后端。
+- 适配表 `SpeechAdapterProfile` 三条（`piper_tts` / `remote_voice_clone` / `null`），工厂按 key 构造、未知回退空后端；门面 `list_voice_model_adapters` / `get_voice_model_adapter` / `voice_model_adapter_summary` / `build_speech_backend`，目录四条 voice 条目（含 `tts` 标签），CLI `voice-adapters`。
+- 契约与音乐解耦：TTS 输入是文本 + 说话人 + 音色档，不走音乐的 prompt / 调性 / 速度 / 种子口径；本地离线 TTS 优先调研，本轮只登记适配位，不接真实合成。
+
+**自测**
+
+- 全量回归 **322 项通过、0 失败、17 跳过**（新增 7 条 voice 用例：适配表合法性、空后端不产出、本地后端不伪装、远程守卫与凭证不回显、请求校验、工厂回退、目录登记）。
+- 分层扫描 320 相对导入、81 反向 / 可疑；voice 为 L1 纯数据适配，toolbox(L2)→assets.voice(L1) 合法向下，未引入新的真反向；真反向仍仅 `common/plugin.py -> engine`。
+
+**自评**
+
+- 已达成：配音能力有了独立契约与外部适配位，与程序化哼鸣（音节拟声）、音乐适配层三者分工清晰；缺凭证 / 缺依赖一律未产出警告，不伪装语音，凭证不回显。
+- 未达成（后续，不绑死）：本地离线 TTS 真实合成与音色选择；角色音色档表与多句拼接、断句停顿；远程合成 / 克隆 API 真实请求与语音落盘；情绪 / 语速 / 音调的后端映射口径待实测补表。
+
 ## 本轮落地结果（0.15.48）
 
 **改动**

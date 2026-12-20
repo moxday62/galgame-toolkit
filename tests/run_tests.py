@@ -6085,6 +6085,124 @@ def test_catalog_registers_music_tools() -> None:
         assert_true(renderer_key in exposed, f'目录门面应暴露本地渲染器适配: {renderer_key}')
 
 
+def test_voice_adapter_table_legal() -> None:
+    from galgame_toolkit.assets.voice import (
+        get_voice_adapter,
+        list_voice_adapters,
+        voice_adapter_summary,
+    )
+
+    profiles = list_voice_adapters()
+    assert_true(len(profiles) >= 3, '配音适配表覆盖本地离线 TTS / 远程克隆 API / 空后端')
+    keys = [profile.adapter_key for profile in profiles]
+    assert_true(len(keys) == len(set(keys)), '适配 key 应唯一')
+    summary = voice_adapter_summary()
+    assert_true('null' in summary, '汇总应含空后端分组')
+    local = get_voice_adapter('piper_tts')
+    assert_true(local is not None and local.backend_kind == 'local_offline', '应取到本地离线 TTS 适配')
+    assert_true(local.source_type == 'local_lib' and local.optional_dependency, '本地离线适配应登记可选依赖')
+    remote = get_voice_adapter('remote_voice_clone')
+    assert_true(remote is not None and remote.backend_kind == 'remote_api', '应取到远程克隆 API 适配')
+    assert_true(remote.source_type == 'remote_api', '远程适配来源类型应为 remote_api')
+    assert_true(get_voice_adapter('nope') is None, '未知 key 返回 None')
+
+
+def test_voice_null_backend_no_output() -> None:
+    from galgame_toolkit.assets.voice import NullSpeechBackend, SpeechRequest
+
+    with tempfile.TemporaryDirectory() as directory:
+        result = NullSpeechBackend().synthesize(SpeechRequest(text='你好'), directory)
+        assert_true(not result.success, '空后端不应产出')
+        assert_true(result.output_path is None, '空后端无产出路径')
+        assert_true(bool(result.warnings), '空后端应带警告')
+
+
+def test_voice_local_backend_does_not_fake_output() -> None:
+    from galgame_toolkit.assets.voice import LocalOfflineTtsBackend, SpeechRequest
+
+    with tempfile.TemporaryDirectory() as directory:
+        backend = LocalOfflineTtsBackend()
+        result = backend.synthesize(SpeechRequest(text='你好', lang='zh'), directory)
+        assert_true(not result.success, '本地离线 TTS 未接入流水线不应伪装产出')
+        assert_true(result.meta.get('audio_produced') is False, '应标记未产出音频')
+        assert_true(bool(result.warnings), '应带降级或未接入警告')
+
+
+def test_voice_remote_guard_and_secret_not_leak() -> None:
+    from galgame_toolkit.assets.voice import RemoteVoiceCloneBackend, SpeechRequest
+
+    offline = RemoteVoiceCloneBackend()
+    assert_true(not offline.ping(), '未配端点的远程后端不可用')
+    with tempfile.TemporaryDirectory() as directory:
+        r0 = offline.synthesize(SpeechRequest(text='你好'), directory)
+        assert_true(not r0.success, '不可达后端不应发起请求')
+
+    remote = RemoteVoiceCloneBackend(
+        endpoint='http://127.0.0.1:9999', api_key='secret-token', model='x'
+    )
+    assert_true(remote.ping(), '配置端点后后端可达')
+    with tempfile.TemporaryDirectory() as directory:
+        r1 = remote.synthesize(SpeechRequest(text=''), directory)
+        assert_true(not r1.success, '无文本不应发起请求')
+        flat = json.dumps(r1.to_dict(), ensure_ascii=False)
+        assert_true('secret-token' not in flat, '凭证不得进结果字典')
+    with tempfile.TemporaryDirectory() as directory:
+        r2 = remote.synthesize(SpeechRequest(text='你好，世界'), directory)
+        assert_true(not r2.success, '真实请求未接入前不应产出素材')
+
+
+def test_voice_request_validation() -> None:
+    from galgame_toolkit.assets.voice import SpeechRequest
+
+    bad = [
+        SpeechRequest(text=''),
+        SpeechRequest(text='你好', lang='ja'),
+        SpeechRequest(text='你好', emotion='angryx'),
+        SpeechRequest(text='你好', output_format='flac'),
+        SpeechRequest(text='你好', rate=0),
+        SpeechRequest(text='你好', pitch=-1),
+        SpeechRequest(text='你好', sample_rate=0),
+        SpeechRequest(text='你好', seed='not-int'),
+    ]
+    for request in bad:
+        assert_true(len(request.validate()) > 0, f'非法请求应报错: {request.to_dict()}')
+    assert_true(SpeechRequest(text='你好').validate() == [], '合法请求不应报错')
+
+
+def test_voice_backend_factory_fallback() -> None:
+    from galgame_toolkit.assets.voice import LocalOfflineTtsBackend, NullSpeechBackend
+    from galgame_toolkit.toolbox import build_speech_backend
+
+    fallback = build_speech_backend('unknown_key')
+    assert_true(isinstance(fallback, NullSpeechBackend), '未知 key 应回退空后端')
+    local = build_speech_backend('piper_tts')
+    assert_true(isinstance(local, LocalOfflineTtsBackend), '已知 key 应构造本地离线后端')
+
+
+def test_catalog_registers_voice_tools() -> None:
+    from galgame_toolkit.toolbox import catalog
+
+    ids = {entry.tool_id for entry in catalog._all_entries()}
+    for tool_id in (
+        'assets.voice_adapters',
+        'assets.voice_adapter',
+        'assets.voice_adapter_summary',
+        'assets.voice_backend',
+    ):
+        assert_true(tool_id in ids, f'目录应登记配音适配条目: {tool_id}')
+    for tool_id in ('assets.voice_adapters', 'assets.voice_adapter_summary'):
+        entry = catalog.get_tool(tool_id)
+        assert_true(entry.dependency == 'pure-data', '适配查询应为纯数据')
+    backend_entry = catalog.get_tool('assets.voice_backend')
+    assert_true(backend_entry.outputs[0].name == 'SpeechBackend', '后端条目出参应为 SpeechBackend')
+    for tool_id in ('assets.voice_adapters', 'assets.voice_adapter', 'assets.voice_adapter_summary', 'assets.voice_backend'):
+        entry = catalog.get_tool(tool_id)
+        assert_true('tts' in entry.tags, f'配音条目应标 tts 标签: {tool_id}')
+    from galgame_toolkit.toolbox import list_voice_model_adapters
+    exposed = {row['adapter_key'] for row in list_voice_model_adapters()}
+    assert_true('piper_tts' in exposed, '目录门面应暴露本地离线 TTS 适配')
+
+
 def test_catalog_registers_new_draft_and_vision_tools() -> None:
     import galgame_toolkit.toolbox as toolbox
     from galgame_toolkit.toolbox import catalog
@@ -6998,6 +7116,13 @@ def main() -> None:
         test_music_request_validation,
         test_music_backend_factory_fallback,
         test_catalog_registers_music_tools,
+        test_voice_adapter_table_legal,
+        test_voice_null_backend_no_output,
+        test_voice_local_backend_does_not_fake_output,
+        test_voice_remote_guard_and_secret_not_leak,
+        test_voice_request_validation,
+        test_voice_backend_factory_fallback,
+        test_catalog_registers_voice_tools,
         test_preset_pipelines_run_pure_data,
         test_toolkit_settings_roundtrip_and_validate,
         test_generator_backend_reads_settings_fallback,
