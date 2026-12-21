@@ -10,10 +10,14 @@ venv/
 tests/matting_test/
 tests/generator_test/
 qa/
+dist/
 *.cutout.png
 
 # 第三方开源仓库本地对照副本（仅作本地参考，不随本仓库分发）
-reference/
+# treegen 为本工具库附属工具源码，单独纳入跟踪；其建模产物 out/ 不随仓库分发。
+reference/*
+!reference/treegen/
+reference/treegen/out/
 
 # 本地模型缓存
 .rembg/
