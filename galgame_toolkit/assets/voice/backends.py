@@ -217,18 +217,20 @@ class NullSpeechBackend(SpeechBackend):
 
 
 class LocalOfflineTtsBackend(SpeechBackend):
-    """本地离线开源 TTS 库占位后端（piper 一类 ONNX 离线推理）。
+    """本地离线开源 TTS 库占位后端（piper / kokoro-onnx / kitten 一类 ONNX 离线推理）。
 
     真实文本 -> 语音片段的合成、音色选择与采样率转换在自有语音流水线落地后接入；
     当前只做可选依赖探测与占位降级：未安装对应库时 :meth:`ping` 返回 False，
-    synthesize 不伪装写出语音文件。
+    synthesize 不伪装写出语音文件。不同候选库通过 ``module_name``（Python 导入名）
+    与 ``label``（展示名）区分，探测口径与 pip 包名可能不同，以适配表 notes 为准。
     """
 
     key = "local_offline"
     backend_kind = "local_offline"
 
-    def __init__(self, module_name: str = "piper") -> None:
+    def __init__(self, module_name: str = "piper", label: str = "piper") -> None:
         self.module_name = module_name
+        self.label = label
 
     def ping(self) -> bool:
         return _has_module(self.module_name)
@@ -243,7 +245,7 @@ class LocalOfflineTtsBackend(SpeechBackend):
                 backend_kind=self.backend_kind,
                 success=False,
                 output_format=request.output_format,
-                warnings=[f"可选依赖 {self.module_name} 未安装，本地离线 TTS 后端不可用；未产出文件"],
+                warnings=[f"可选依赖 {self.module_name} 未安装，{self.label} 本地离线 TTS 后端不可用；未产出文件"],
                 meta={"reachable": False, "audio_produced": False},
             )
         return SpeechResult(
@@ -251,7 +253,7 @@ class LocalOfflineTtsBackend(SpeechBackend):
             backend_kind=self.backend_kind,
             success=False,
             output_format=request.output_format,
-            warnings=["本地离线 TTS 合成尚未接入自有语音流水线；当前仅保留请求规格"],
+            warnings=[f"{self.label} 本地离线 TTS 合成尚未接入自有语音流水线；当前仅保留请求规格"],
             meta={"reachable": True, "audio_produced": False},
         )
 
