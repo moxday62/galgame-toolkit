@@ -1,0 +1,4 @@
+{"checks": {"has_leaves": 33028, "leaf_normals_up": 0.8992, "no_external_images": 0, "triangle_budget": 2958847, "twig_normals_out": 0.9183, "wood_normals_out": 0.8672},
+ "seed21": {"fp": "4f487ea1dffa70d1", "sec": 4.641, "stats": {"chains": 602, "growth_rounds": 30, "height_m": 8.621, "leaf_target_ratio": 1.032, "leaves": 33028, "nodes": 3466, "shoot_nodes": 2776, "tips": 602, "trunk_base_radius_m": 0.2461}},
+ "seed7": {"fp": "68ea50b8d551ac06", "sec": 4.595, "stats": {"chains": 616, "growth_rounds": 36, "height_m": 8.845, "leaf_target_ratio": 1.049, "leaves": 33568, "nodes": 3548, "shoot_nodes": 2763, "tips": 616, "trunk_base_radius_m": 0.2486}},
+ "tris": {"Fallen_Leaves": 46800, "Ground": 2, "Tree_Leaves": 2378016, "Tree_Trunk_Branches": 354479, "Tree_Twigs": 179550}}
