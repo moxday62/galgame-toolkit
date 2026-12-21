@@ -40,6 +40,12 @@ from ..assets.voice import (
     list_voice_adapters,
     voice_adapter_summary,
 )
+from ..assets.treegen import (
+    TreegenResult,
+    get_treegen_adapter,
+    list_treegen_adapters,
+    run_treegen,
+)
 from ..assets.sfx import DEFAULT_SAMPLE_RATE, SfxClip, SfxResult, build_demo_clip
 from ..assets.registry import ResourceBundle
 from ..core.story import StoryScript
@@ -390,6 +396,24 @@ def build_speech_backend(adapter_key: str) -> Any:
     """按适配 key 构造对应语音 / 配音后端；未知 key 回退空后端。"""
 
     return create_speech_backend(adapter_key)
+
+
+def list_treegen_adapter_profiles() -> list[dict[str, Any]]:
+    """列出 treegen 附属工具适配说明。"""
+
+    return [profile.to_dict() for profile in list_treegen_adapters()]
+
+
+def get_treegen_adapter_profile(adapter_key: str) -> Any:
+    """按 key 取单个 treegen 附属工具适配说明；找不到返回 None。"""
+
+    return get_treegen_adapter(adapter_key)
+
+
+def run_treegen_generate(**params: Any) -> TreegenResult:
+    """调起外部 treegen CLI 生成树木；缺源码 / Blender / 超时守卫降级，不伪装产物。"""
+
+    return run_treegen(params=params)
 
 
 # ---------- 预置流水线（现成配套组合，仍为纯数据、零后端进程） ----------
