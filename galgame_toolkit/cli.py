@@ -26,15 +26,19 @@ from .toolbox.analysis import (
     get_music_model_adapter,
     get_vision_model_adapter,
     get_voice_model_adapter,
+    get_treegen_adapter_profile,
     list_music_model_adapters,
     list_vision_model_adapters,
     list_voice_model_adapters,
+    list_treegen_adapter_profiles,
     load_resources,
     load_script,
     overview_script,
     parse_novel_file,
     probe_resources,
     pixelize_asset,
+    review_script_draft,
+    run_treegen_generate,
     synthesize_demo_sfx,
     synthesize_sfx,
     review_script_draft,
@@ -186,6 +190,13 @@ def build_parser() -> argparse.ArgumentParser:
     voice_parser = subparsers.add_parser("voice-adapters", help="查看语音/配音外部工具适配指引")
     voice_parser.add_argument("--adapter", default=None, help="只查看指定语音/配音适配器 key")
     voice_parser.add_argument("--format", choices=["table", "json"], default="json")
+
+    treegen_adapters_parser = subparsers.add_parser("treegen-adapters", help="查看 treegen 程序化树木生成附属工具指引")
+    treegen_adapters_parser.add_argument("--adapter", default=None, help="只查看指定 treegen 适配器 key")
+    treegen_adapters_parser.add_argument("--format", choices=["table", "json"], default="json")
+
+    treegen_parser = subparsers.add_parser("treegen", help="调起外部 treegen CLI 生成树木（key=value 透传）")
+    treegen_parser.add_argument("params", nargs="*", help="treegen 参数，写成 key=value（如 seed=21 views=full quality=preview）")
 
     matting_parser = subparsers.add_parser("matting", help="探测抠图后端并生成素材风险报告")
     matting_parser.add_argument("image", help="待检查图片路径")
@@ -503,6 +514,30 @@ def run(argv: Sequence[str] | None = None) -> int:
             payload = list_voice_model_adapters()
         print(json.dumps(payload, ensure_ascii=False, indent=2))
         return 0
+
+    if args.command == "treegen-adapters":
+        if args.adapter:
+            adapter = get_treegen_adapter_profile(args.adapter)
+            payload = adapter.to_dict() if adapter else None
+            if adapter is None:
+                print(json.dumps({"ok": False, "error": f"未知 treegen 适配器：{args.adapter}"}, ensure_ascii=False, indent=2))
+                return 1
+        else:
+            payload = list_treegen_adapter_profiles()
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.command == "treegen":
+        params: dict[str, str] = {}
+        for item in args.params:
+            if "=" not in item:
+                print(json.dumps({"ok": False, "error": f"参数必须写成 key=value：{item}"}, ensure_ascii=False, indent=2))
+                return 1
+            key, value = item.split("=", 1)
+            params[key.strip()] = value
+        result = run_treegen_generate(**params)
+        print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+        return 0 if result.ok else 1
 
     if args.command == "matting":
         spec = CharacterArtSpec(
