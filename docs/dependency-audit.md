@@ -45,6 +45,25 @@
 1. ~~可选：抽象渲染/场景接口，便于接入 Web/Godot/Unity 后端~~（0.15.13 已落地为 `SceneSource` / `SceneBuilder` 协议；真实跨引擎后端接入仍属后续专项）。
 2. 复核 `assets/` 与 `rig/` 之间的兄弟层引用：probe 已方法内惰性加载，rig 包级已惰性导出，方向合规（L1 平级纯解析），无需下沉。
 
+## 本轮落地结果（0.15.50）
+
+**改动**
+
+- 科研端副产物 treegen（Blender 程序化树木建模）源码落 `reference/treegen/`：纯 numpy 内核、Blender 适配层、CLI 与 MCP stdio 服务器、测试与一张联系表；排除全部 `.blend`、大渲染 PNG、`__pycache__`、设备探测缓存与编辑器绑定文件，建模产物 `out/` 不随仓库分发。
+- 新增独立 `assets/treegen/` 附属工具包：`TreegenAdapterProfile` 适配登记（能力 / 运行时依赖 / 产物格式 / 风险 / meta），`runner.py` 为 subprocess 薄门面——**不导入** treegen 的 numpy / bpy 内核，按源码目录定位外部 CLI、构造 `key=value` 参数、解析 `TREEGEN_RESULT` 结构化结果；缺源码目录、缺包、超时或无结果一律 `ok=False` 带警告，不伪装建模 / 渲染产物。
+- 门面 `list_treegen_adapter_profiles` / `get_treegen_adapter_profile` / `run_treegen_generate`；目录三条 treegen 条目（`assets.treegen_adapters` / `assets.treegen_adapter` / `assets.treegen_generate`，生成条目标 `needs-backend`，出参 `TreegenResult`）；CLI `treegen-adapters` 与 `treegen`（key=value 透传）；`.gitignore` 放行 `reference/treegen/` 并排除其 `out/` 产物。
+
+**自测**
+
+- 全量回归 **326 项通过、0 失败、17 跳过**（新增 4 条 treegen 用例：适配表合法性、源码目录缺失降级、缺包降级、目录登记与依赖级别 / 出参 / 标签校验）。
+- 分层扫描 323 相对导入、82 反向 / 可疑；treegen 边为 `toolbox(L2) → assets.treegen(L1)` 合法向下，与 voice / music 同构，未引入新的真反向；真反向仍仅 `common/plugin.py -> engine`。
+- 本机实测：门面经外部 Blender（OPTIX）拉起 treegen 建模成功，结构化结果含骨架 / 叶片 / 自检统计；58MB `.blend` 产物已清理，不入库。
+
+**自评**
+
+- 已达成：附属工具有了独立适配登记与 CLI 薄门面，工具库不牵拉 Blender 运行时与重依赖；缺环境守卫降级、不伪装产出；源码随仓库可追溯，参数口径以 treegen/schema.py 为唯一来源。
+- 未达成（后续，不绑死）：treegen 内核不移植进纯 Python 工具库；场景植被与美术参数口径、叶片 / 树冠 / 向光性的素材规格对接待后续。源码 zip 已上传飞书云盘：<https://www.feishu.cn/drive/file/QS6CbJ2sKoaSH9xQeY3cNFTqncg>。
+
 ## 本轮落地结果（0.15.49）
 
 **改动**
