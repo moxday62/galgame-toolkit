@@ -6203,6 +6203,64 @@ def test_catalog_registers_voice_tools() -> None:
     assert_true('piper_tts' in exposed, '目录门面应暴露本地离线 TTS 适配')
 
 
+def test_treegen_adapter_table_legal() -> None:
+    from galgame_toolkit.toolbox import (
+        get_treegen_adapter_profile,
+        list_treegen_adapter_profiles,
+    )
+
+    profiles = list_treegen_adapter_profiles()
+    assert_true(len(profiles) >= 1, 'treegen 附属工具适配表至少登记一项')
+    keys = [row['adapter_key'] for row in profiles]
+    assert_true(len(keys) == len(set(keys)), '适配 key 应唯一')
+    profile = get_treegen_adapter_profile('treegen_blender')
+    assert_true(profile is not None, '应取到 treegen_blender 适配')
+    assert_true(profile.backend_kind == 'external_cli', 'treegen 走外部 CLI 门面')
+    assert_true(profile.source_type == 'bundled_reference', '源码随仓库 reference 分发')
+    assert_true(get_treegen_adapter_profile('nope') is None, '未知 key 返回 None')
+
+
+def test_treegen_runner_missing_source_dir_degrades_plainly() -> None:
+    from galgame_toolkit.assets.treegen import run_treegen
+
+    result = run_treegen(
+        params={'seed': 21},
+        source_dir='/nonexistent/galgame/reference/treegen-404',
+    )
+    assert_true(not result.ok, '源码目录缺失时不应标记成功')
+    assert_true(result.error == 'source_not_found', '应标记 source_not_found')
+    assert_true(bool(result.warnings), '缺目录应带降级警告')
+    assert_true(result.payload == {}, '缺目录不应带回建模产物')
+
+
+def test_treegen_runner_missing_package_degrades_plainly() -> None:
+    import tempfile
+    from galgame_toolkit.assets.treegen import run_treegen
+
+    with tempfile.TemporaryDirectory() as directory:
+        result = run_treegen(params={'seed': 21}, source_dir=directory)
+    assert_true(not result.ok, '目录存在但缺 treegen 包时不应标记成功')
+    assert_true(result.error == 'package_missing', '应标记 package_missing')
+
+
+def test_catalog_registers_treegen_tools() -> None:
+    from galgame_toolkit.toolbox import catalog
+
+    ids = {entry.tool_id for entry in catalog._all_entries()}
+    for tool_id in (
+        'assets.treegen_adapters',
+        'assets.treegen_adapter',
+        'assets.treegen_generate',
+    ):
+        assert_true(tool_id in ids, f'目录应登记 treegen 条目: {tool_id}')
+    listing = catalog.get_tool('assets.treegen_adapters')
+    assert_true(listing.dependency == 'pure-data', '适配查询应为纯数据')
+    generator = catalog.get_tool('assets.treegen_generate')
+    assert_true(generator.dependency == 'needs-backend', '建模调起依赖外部 Blender 后端')
+    assert_true(generator.outputs[0].name == 'TreegenResult', '生成条目出参应为 TreegenResult')
+    assert_true('treegen' in generator.tags, '生成条目应标 treegen 标签')
+
+
 def test_catalog_registers_new_draft_and_vision_tools() -> None:
     import galgame_toolkit.toolbox as toolbox
     from galgame_toolkit.toolbox import catalog
@@ -7123,6 +7181,10 @@ def main() -> None:
         test_voice_request_validation,
         test_voice_backend_factory_fallback,
         test_catalog_registers_voice_tools,
+        test_treegen_adapter_table_legal,
+        test_treegen_runner_missing_source_dir_degrades_plainly,
+        test_treegen_runner_missing_package_degrades_plainly,
+        test_catalog_registers_treegen_tools,
         test_preset_pipelines_run_pure_data,
         test_toolkit_settings_roundtrip_and_validate,
         test_generator_backend_reads_settings_fallback,
