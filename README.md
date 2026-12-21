@@ -1,6 +1,6 @@
 # Galgame Python 工具库
 
-一个面向 AI 剧情生成与视觉小说开发的 Python 函数库，覆盖剧情节点、分支选项、变量好感度、条件标签、存档回滚、对话回顾、资源注册、演出指令、设置项、插件扩展、基础输入交互和素材探测。当前版本：`0.15.49`。
+一个面向 AI 剧情生成与视觉小说开发的 Python 函数库，覆盖剧情节点、分支选项、变量好感度、条件标签、存档回滚、对话回顾、资源注册、演出指令、设置项、插件扩展、基础输入交互和素材探测。当前版本：`0.15.50`。
 
 > ## ⚠️ 实验原型 · 未经过严谨测试（请先阅读）
 >
@@ -107,6 +107,9 @@ galgame-toolkit mcp   # 需先安装可选依赖 pip install mcp，以 stdio 启
 galgame-toolkit sfx-demo examples/assets/audio/sfx_demo.wav
 galgame-toolkit sfx spec.json output.wav
 galgame-toolkit music-adapters
+galgame-toolkit voice-adapters
+galgame-toolkit treegen-adapters
+galgame-toolkit treegen seed=21 views=full quality=preview
 ```
 
 抠图后端当前只做连接探测和风险报告：ComfyUI 未启动时返回不可达与复查标记；真实分割工作流、蒙版落盘和边缘羽化属于后续后端接入。剧情层不直接生成像素蒙版，也不绑定某个分割模型。
@@ -1111,6 +1114,7 @@ assert report.passed
 - 第二轮外部实测报告（2026-12-17，云主机 Ubuntu 22.04 / Python 3.12 / Rust 1.100.1）：audio-as-code 0.5.0（Python 库）与 Cochlea 0.7.0（Rust 二进制 + 可选 MCP）做过程化乐谱渲染 + 数值校验，均离线确定性跑通 WAV / stems / MIDI；两者定位是渲染器 + 校验器，非编曲 / 混音工具。与 mido 对比存在出入：mido 仅浅层 MIDI 读写，排版 / 合成 / 校验侧 aac 与 Cochlea 更强，乐器采样受 SoundFont 与 GM 映射限制，本轮浅测不下优劣定论。报告：<https://www.feishu.cn/drive/file/BBCXbr4n2ol2taxFqBvcnR0Inef>。
 - 第三轮外部实测报告（2026-12-18，云主机 Ubuntu 22.04 / Python 3.12，Xvfb 无头）：Monochord v1.0.0（Python/numpy 单依赖过程化 DAW，确定性回放、分轨 + MIDI）可作为 Python 后端样板对照；Dora SSR v1.10.3（整包游戏引擎，音乐 Skill 强绑定引擎宿主，无独立音乐 crate）拆不进纯 Python 工具库，仅参考 schema 与功能清单。两者都非 ML 作曲，同种子可复现；审美 / 配器归 Agent + Skill 层。报告：<https://www.feishu.cn/drive/file/Yu2mbIgQGoiRy5x0lOecSVqLnSf>。
 - 语音 / 配音外部工具适配：`assets/voice` 提供 `SpeechRequest` / `SpeechResult` 与 `SpeechBackend` 抽象，占位后端覆盖本地离线开源 TTS 库（piper 一类 ONNX 推理）、远程语音合成 / 声音克隆 API 与空后端；适配表记录可选依赖、产物格式、成熟度与风险，CLI `voice-adapters` 查询指引；可选依赖未装或端点未配置时返回未产出警告，不伪装语音文件，凭证不回显。自有语音流水线（断句、停顿、角色音色档表、多句拼接与对齐）、真实 TTS 合成与远程请求为后续项；
+- 附属工具 treegen（Blender 程序化树木建模）：源码随仓库在 `reference/treegen/`，`assets/treegen` 只做适配登记与 subprocess 薄门面，不导入其 numpy / bpy 内核；门面 `list_treegen_adapter_profiles` / `get_treegen_adapter_profile` / `run_treegen_generate`，CLI `treegen-adapters` 查询指引、`treegen` 按 `key=value` 调起外部 CLI 出 `.blend` / 机位 PNG / 批量联系表；真实建模渲染依赖外部 Blender 5.x，缺源码目录 / 缺 Blender / 超时或无结构化结果时返回未产出警告，不伪装产物。treegen 内核不移植进纯 Python 工具库，场景植被与美术参数对接为后续项；源码 zip：<https://www.feishu.cn/drive/file/QS6CbJ2sKoaSH9xQeY3cNFTqncg>。
 - 文生图、图生图（参考图角色一致性）、LoRA（LoraLoader）、独立 VAE（VAELoader）、IPAdapter 视觉参考串联、ControlNet（控制模型 + 控制参考图）、Inpaint（蒙版局部重绘）、Hires 二段细化（LatentUpscaleBy + 二段 KSampler）、放大（UpscaleModelLoader + ImageUpscaleWithModel）、AnimateDiff 帧动画（ADE_AnimateDiffLoaderGen1，frame_count≥16）、FLUX 分离式链路（UNETLoader/UnetLoaderGGUF + DualCLIPLoader/DualCLIPLoaderGGUF + CLIPTextEncodeFlux，CFG=1.0，可选 LoRA/Hires/图生图）、diffusers 目录整包链路（DiffusersLoader 三输出 MODEL/CLIP/VAE）节点链已在 ComfyUI 后端构造层落地；这些节点真实采样仍需本机 ComfyUI 在线且对应模型/节点包已就位。尚未接入：ADetailer 面部修复、Tile/BSRGAN 等专用放大子类、Regional Prompter 分区提示；FLUX 段的 IPAdapter/ControlNet（缺 FLUX 专用权重与控制模型）；在线 `nano_banana` 后端不透传上述节点参数，接口、凭证读取与降级已落地但未在内网实测真实采样，参考图字段以官方文档为准。
 
 ## 测试素材与许可边界
