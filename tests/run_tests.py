@@ -6093,7 +6093,7 @@ def test_voice_adapter_table_legal() -> None:
     )
 
     profiles = list_voice_adapters()
-    assert_true(len(profiles) >= 3, '配音适配表覆盖本地离线 TTS / 远程克隆 API / 空后端')
+    assert_true(len(profiles) >= 5, '配音适配表覆盖本地离线候选 / 远程克隆 API / 空后端')
     keys = [profile.adapter_key for profile in profiles]
     assert_true(len(keys) == len(set(keys)), '适配 key 应唯一')
     summary = voice_adapter_summary()
@@ -6101,6 +6101,11 @@ def test_voice_adapter_table_legal() -> None:
     local = get_voice_adapter('piper_tts')
     assert_true(local is not None and local.backend_kind == 'local_offline', '应取到本地离线 TTS 适配')
     assert_true(local.source_type == 'local_lib' and local.optional_dependency, '本地离线适配应登记可选依赖')
+    kokoro = get_voice_adapter('kokoro_onnx')
+    assert_true(kokoro is not None and kokoro.backend_kind == 'local_offline', '应取到 kokoro 离线适配')
+    assert_true(kokoro.source_type == 'local_lib' and kokoro.optional_dependency, 'kokoro 应登记可选依赖')
+    kitten = get_voice_adapter('kitten_nano')
+    assert_true(kitten is not None and kitten.backend_kind == 'local_offline', '应取到 kitten 低内存离线适配')
     remote = get_voice_adapter('remote_voice_clone')
     assert_true(remote is not None and remote.backend_kind == 'remote_api', '应取到远程克隆 API 适配')
     assert_true(remote.source_type == 'remote_api', '远程适配来源类型应为 remote_api')
@@ -6118,14 +6123,16 @@ def test_voice_null_backend_no_output() -> None:
 
 
 def test_voice_local_backend_does_not_fake_output() -> None:
-    from galgame_toolkit.assets.voice import LocalOfflineTtsBackend, SpeechRequest
+    from galgame_toolkit.toolbox import build_speech_backend
+    from galgame_toolkit.assets.voice import SpeechRequest
 
     with tempfile.TemporaryDirectory() as directory:
-        backend = LocalOfflineTtsBackend()
-        result = backend.synthesize(SpeechRequest(text='你好', lang='zh'), directory)
-        assert_true(not result.success, '本地离线 TTS 未接入流水线不应伪装产出')
-        assert_true(result.meta.get('audio_produced') is False, '应标记未产出音频')
-        assert_true(bool(result.warnings), '应带降级或未接入警告')
+        for key in ('piper_tts', 'kokoro_onnx', 'kitten_nano'):
+            backend = build_speech_backend(key)
+            result = backend.synthesize(SpeechRequest(text='你好', lang='zh'), directory)
+            assert_true(not result.success, f'{key} 未接入流水线不应伪装产出')
+            assert_true(result.meta.get('audio_produced') is False, f'{key} 应标记未产出音频')
+            assert_true(bool(result.warnings), f'{key} 应带降级或未接入警告')
 
 
 def test_voice_remote_guard_and_secret_not_leak() -> None:
@@ -6175,8 +6182,14 @@ def test_voice_backend_factory_fallback() -> None:
 
     fallback = build_speech_backend('unknown_key')
     assert_true(isinstance(fallback, NullSpeechBackend), '未知 key 应回退空后端')
-    local = build_speech_backend('piper_tts')
-    assert_true(isinstance(local, LocalOfflineTtsBackend), '已知 key 应构造本地离线后端')
+    for key, module_name in (
+        ('piper_tts', 'piper'),
+        ('kokoro_onnx', 'kokoro_onnx'),
+        ('kitten_nano', 'kitten_tts'),
+    ):
+        local = build_speech_backend(key)
+        assert_true(isinstance(local, LocalOfflineTtsBackend), f'{key} 应构造本地离线占位后端')
+        assert_true(local.module_name == module_name, f'{key} 应按 {module_name} 探测依赖')
 
 
 def test_catalog_registers_voice_tools() -> None:
@@ -6200,7 +6213,7 @@ def test_catalog_registers_voice_tools() -> None:
         assert_true('tts' in entry.tags, f'配音条目应标 tts 标签: {tool_id}')
     from galgame_toolkit.toolbox import list_voice_model_adapters
     exposed = {row['adapter_key'] for row in list_voice_model_adapters()}
-    assert_true('piper_tts' in exposed, '目录门面应暴露本地离线 TTS 适配')
+    assert_true({'piper_tts', 'kokoro_onnx', 'kitten_nano'} <= exposed, '目录门面应暴露本地离线 TTS 适配')
 
 
 def test_treegen_adapter_table_legal() -> None:
